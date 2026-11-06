@@ -1,0 +1,27 @@
+<Project Sdk="Godot.NET.Sdk/4.5.1" InitialTargets="CheckGameAssembly">
+  <Import Project="local.props" Condition="Exists('local.props')" />
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ShatteredSpire</AssemblyName>
+    <RootNamespace>ShatteredSpire</RootNamespace>
+    <GodotDisabledSourceGenerators>GodotPluginsInitializer</GodotDisabledSourceGenerators>
+    <NoWarn>$(NoWarn);MSB3270</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="sts2">
+      <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="CheckGameAssembly">
+    <Error Condition="'$(Sts2DataDir)' == '' or !Exists('$(Sts2DataDir)/sts2.dll')"
+           Text="Set Sts2DataDir in local.props to the installed game's data directory containing sts2.dll. See PROJECT_NOTES.md." />
+  </Target>
+  <Target Name="StageMod" AfterTargets="Build">
+    <MakeDir Directories="$(MSBuildProjectDirectory)/dist/ShatteredSpire" />
+    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)/ShatteredSpire.json"
+          DestinationFolder="$(MSBuildProjectDirectory)/dist/ShatteredSpire" />
+  </Target>
+</Project>
