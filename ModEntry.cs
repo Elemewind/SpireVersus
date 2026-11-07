@@ -1,4 +1,5 @@
 using Godot;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
 
 namespace ShatteredSpire;
@@ -8,6 +9,7 @@ public partial class ModEntry : Node
 {
     public static void Initialize()
     {
-        System.Console.WriteLine("[ShatteredSpire] Milestone 1: mod initialized.");
+        new Harmony("ShatteredSpire.MapProbe").PatchAll(typeof(ModEntry).Assembly);
+        System.Console.WriteLine("[ShatteredSpire] Map probe loaded; use shardfields_probe in a non-saving single-player test run.");
     }
 }

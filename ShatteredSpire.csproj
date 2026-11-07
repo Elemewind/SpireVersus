@@ -10,6 +10,11 @@
     <NoWarn>$(NoWarn);MSB3270</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="tests/**/*.cs" />
+    <Reference Include="0Harmony">
+      <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="sts2">
       <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
       <Private>false</Private>
@@ -18,6 +23,7 @@
   <Target Name="CheckGameAssembly">
     <Error Condition="'$(Sts2DataDir)' == '' or !Exists('$(Sts2DataDir)/sts2.dll')"
            Text="Set Sts2DataDir in local.props to the installed game's data directory containing sts2.dll. See PROJECT_NOTES.md." />
+    <Error Condition="!Exists('$(Sts2DataDir)/0Harmony.dll')" Text="Game-provided 0Harmony.dll is missing from Sts2DataDir." />
   </Target>
   <Target Name="StageMod" AfterTargets="Build">
     <MakeDir Directories="$(MSBuildProjectDirectory)/dist/ShatteredSpire" />

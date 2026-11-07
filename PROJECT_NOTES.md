@@ -64,3 +64,29 @@ For a distributable archive after validation, zip `dist/ShatteredSpire` with its
 - Remote publication: development branch based on the bootstrap main commit; PR review is pending.
 
 Milestone 1 acceptance remains pending successful compilation, game loading, and PR review.
+
+## Milestone 2: first map experiment (2026-11-07)
+
+Inspected the supplied v0.111.0 sts2.dll (SHA256 0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9) locally. Decompiled inspection files remain outside the repository.
+
+Verified APIs: StandardActMap(Rng, ActModel, ...), RunState.Map, RunState.VisitedMapCoords, RunManager.EnterMapCoord, NMapScreen.SetMap, SerializableActMap.FromActMap and SavedActMap. EnterMapCoordInternal derives ActFloor from coordinate.row + 1. RunManager.ToSave captures only the active map for the current act. SaveManager.SaveRun also writes profile progress; RunSaveManager separately checks ShouldSave.
+
+Strategy: retain the exact physical map object, generate a second graph with a dedicated seeded RNG, and switch the active map without entering a room or rewriting progression. The probe retains one shared history and requires all historical coordinates to exist in the destination. Unsupported returns are refused rather than relocating or replaying a floor. This establishes a limited in-memory experiment; arbitrary return locations and persistent two-map saves require further work.
+
+Added shardfields_probe enter/return/end/status console command, discovered through the game's mod command scan. It requires an already established non-saving single-player test run and an open, travel-enabled Act I map. Ordinary main-menu saved runs are intentionally refused. No command to create a non-saving game session is supplied. Game test-harness integration and visual smoke testing remain pending.
+
+The active probe guards both map travel and room entry against old rows, same-floor alternative columns and skipped floors. SaveRun is suppressed during the probe. Vanilla room creation remains responsible for encounters and events. No custom monsters or random gates were added.
+
+Build: workspace-local SDK 9.0.320 installed; mod and test runner compiled with zero warnings/errors against supplied game assemblies. Earlier missing-SDK/game-path blockers are resolved. Tests use real game map generation/serialization and a run bookkeeping fixture: they do not execute actual rooms, rewards, Godot UI, or full run save/load. Do not treat fixture results as in-game verification.
+
+PowerShell-based Harmony registration verification was blocked because its CLR 10 is unsupported by the game's Harmony version. This does not establish a failure on the game's CLR 9, but runtime patch activation still needs verification there.
+
+Run tests after copying local.props.example to local.props and setting Sts2DataDir:
+
+    dotnet build ShatteredSpire.csproj -c Release
+    dotnet run --project tests/MapProbe.Tests.csproj -c Release -- "PATH_TO_GAME_DATA_DIRECTORY"
+
+This is an experimental development build, not a completed alternate Act. Persistence, unrestricted returns, multiplayer, UI/room/reward integration testing remain outstanding. Main is unchanged; development branch is dev/milestone-2-map-poc, based on Milestone 1.
+
+Final automated result: PASS, 1068 checks across 24/24 compatible Floor-6 maps; zero generation refusals. GitHub publication attempt failed because the connector's create_tree tool became unavailable during the session. Source and build retained locally; remote branch exists but has not received these changes.
+

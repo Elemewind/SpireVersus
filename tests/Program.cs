@@ -1,0 +1,154 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using System.Text.Json;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Acts;
+using MegaCrit.Sts2.Core.Random;
+using MegaCrit.Sts2.Core.Saves.Runs;
+using ShatteredSpire.Maps;
+
+// Uses real game map generation and serialization, without starting Godot or touching saves.
+// The run fixture models navigation bookkeeping; it does NOT execute rooms or reward code.
+internal static class Program
+{
+    private static int checks;
+
+    public static int Main(string[] args)
+    {
+        if (args.Length != 1 || !File.Exists(Path.Combine(args[0], "sts2.dll")))
+        {
+            Console.Error.WriteLine("Pass the game's data directory as the sole argument.");
+            return 2;
+        }
+        var data = Path.GetFullPath(args[0]);
+        AssemblyLoadContext.Default.Resolving += (_, name) =>
+        {
+            var file = Path.Combine(data, name.Name + ".dll");
+            return File.Exists(file) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(file) : null;
+        };
+        return RunTests();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int RunTests()
+    {
+        try
+        {
+            int generated = 0, refused = 0;
+            for (ulong seed = 1; seed <= 24; seed++)
+            {
+                Console.WriteLine($"Seed {seed}: generating physical map and Floor-6 path");
+                var run = new Fixture(seed);
+                var original = run.Map;
+                var signature = MirrorMapProbe.Signature(original);
+                var history = run.Visited.ToArray();
+                MirrorMapProbe probe;
+                try { Console.WriteLine("  generating second map"); probe = new MirrorMapProbe(run); }
+                catch (InvalidOperationException)
+                {
+                    Check(ReferenceEquals(original, run.Map), "Failed generation changed physical map");
+                    refused++;
+                    continue;
+                }
+                generated++;
+                Console.WriteLine("  checking independence, switches, and serialization");
+                Check(!ReferenceEquals(original, probe.ShardfieldsMap), "Maps share an object");
+                Check(signature != MirrorMapProbe.Signature(probe.ShardfieldsMap), "Maps have identical layouts");
+                Check(!original.GetAllMapPoints().Any(p => probe.ShardfieldsMap.GetAllMapPoints().Any(q => ReferenceEquals(p, q))), "Maps share nodes");
+                Check(probe.ShardfieldsMap.GetAllMapPoints().Any(p => p.Children.Count > 1), "No branches");
+                var repeated = new MirrorMapProbe(run);
+                Check(MirrorMapProbe.Signature(repeated.ShardfieldsMap) == MirrorMapProbe.Signature(probe.ShardfieldsMap), "Non-deterministic generation");
+
+                probe.Switch(true, _ => { });
+                Check(run.Floor == 6 && run.TotalFloor == 6, "Switch advanced floor");
+                Check(run.Visited.SequenceEqual(history), "Switch rewrote history");
+                Check(ReferenceEquals(run.Map, probe.ShardfieldsMap), "Second map not active");
+                Check(signature == MirrorMapProbe.Signature(original), "Physical topology changed");
+                Throws(() => probe.Switch(true, _ => { }), "Double enter accepted");
+                foreach (var oldPoint in run.Map.GetAllMapPoints().Where(p => p.coord.row <= 5))
+                    Check(!probe.CanTravelTo(oldPoint.coord), "Old floor or same floor accepted");
+                var next = run.Map.GetPoint(run.Visited[^1])!.Children.First(p => p.coord.row == 6).coord;
+                Check(probe.CanTravelTo(next), "Normal next floor denied");
+                Check(!probe.CanTravelTo(run.Map.BossMapPoint.coord), "Floor skip accepted");
+
+                probe.Switch(false, _ => { });
+                Check(ReferenceEquals(run.Map, original), "Return did not restore exact original object");
+                Check(run.Floor == 6 && run.Visited.SequenceEqual(history), "Return changed progress");
+                Throws(() => probe.Switch(true, _ => throw new Exception("Simulated render failure")), "Render failure swallowed");
+                Check(!probe.InShardfields && ReferenceEquals(run.Map, original), "Failed transition not rolled back");
+
+                var saved = SerializableActMap.FromActMap(probe.ShardfieldsMap);
+                var json = JsonSerializer.Serialize(saved);
+                var restored = new SavedActMap(JsonSerializer.Deserialize<SerializableActMap>(json)!);
+                Check(MirrorMapProbe.Signature(restored) == MirrorMapProbe.Signature(probe.ShardfieldsMap), "Topology JSON roundtrip failed");
+
+                probe.Switch(true, _ => { });
+                run.Advance(next); // Simulated room-entry bookkeeping, not a room/reward test.
+                Check(run.Floor == 7 && run.TotalFloor == 7, "Next node did not produce floor 7");
+                Check(!probe.CanTravelTo(next), "Repeated room accepted");
+                foreach (var p in run.Map.GetPointsInRow(6))
+                    Check(!probe.CanTravelTo(p.coord), "Alternate-column replay accepted");
+                bool compatibleReturn = run.Visited.All(original.HasPoint)
+                    && original.GetPoint(next)!.Children.Any(p => p.coord.row == 7);
+                if (compatibleReturn)
+                {
+                    probe.Switch(false, _ => { });
+                    Check(run.Floor == 7 && ReferenceEquals(run.Map, original), "Return after progress reset the run");
+                }
+                else
+                {
+                    Throws(() => probe.Switch(false, _ => { }), "Incompatible return accepted");
+                    Check(ReferenceEquals(run.Map, probe.ShardfieldsMap), "Refused return changed map");
+                }
+                Check(signature == MirrorMapProbe.Signature(original), "Physical map changed after progression");
+            }
+            Check(generated >= 12, "Too few compatible maps in seed sample");
+            Console.WriteLine($"PASS: {checks} checks; {generated}/24 compatible Floor-6 maps; {refused} safe generation refusals.");
+            Console.WriteLine("Real generation + topology serialization tested. Run fixture used; Godot UI, actual rooms/rewards and full run save/load remain untested.");
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        checks++;
+        if (!condition) throw new Exception(message);
+    }
+
+    private static void Throws(Action action, string message)
+    {
+        bool threw = false;
+        try { action(); } catch { threw = true; }
+        Check(threw, message);
+    }
+
+    private sealed class Fixture : IMapProbeRun
+    {
+        private readonly List<MapCoord> visited = new();
+        public ActMap Map { get; set; }
+        public ActModel Act { get; } = new Overgrowth();
+        public ulong Seed { get; }
+        public int ActIndex => 0;
+        public int Floor => visited[^1].row + 1;
+        public int TotalFloor => visited.Count;
+        public IReadOnlyList<MapCoord> Visited => visited;
+
+        public Fixture(ulong seed)
+        {
+            Seed = seed;
+            Map = new StandardActMap(new Rng(seed, "act_1_map"), Act, false, false);
+            var point = Map.StartingMapPoint;
+            visited.Add(point.coord);
+            while (point.coord.row < 5)
+            {
+                point = point.Children.OrderBy(p => p.coord.col).First();
+                visited.Add(point.coord);
+            }
+        }
+
+        public void Advance(MapCoord next) => visited.Add(next);
+    }
+}
