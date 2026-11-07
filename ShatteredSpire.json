@@ -2,11 +2,11 @@
   "id": "ShatteredSpire",
   "name": "The Shattered Spire",
   "author": "MarshFur",
-  "description": "Milestone 1: minimal mod initialization only.",
-  "version": "v0.1.0",
-  "min_game_version": "0.107.0",
+  "description": "Experimental Act I Mirror Gates and Shardfields; non-saving single-player only.",
+  "version": "v0.3.0",
+  "min_game_version": "0.111.0",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [],
-  "affects_gameplay": false
+  "affects_gameplay": true
 }

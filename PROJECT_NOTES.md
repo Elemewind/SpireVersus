@@ -1,3 +1,29 @@
+# Current stage: randomized Mirror Gates
+
+Implemented Act-I visible and hidden Gates on the existing prototype. Visible count probabilities are conditional: 0/1/2/3 expected fractions 0.5/0.45/0.049/0.001. Separate named RNG streams govern physical visible gates, mirror return gates, and coordinate-keyed hidden rolls. Placement uses a reachability walk from the start, excludes starting/boss/pre-boss rows, caps at three unique nodes, and does not edit edges or room types. Return gates use the same distribution; manual return remains available for tests with none on the chosen route.
+
+Gates are optional post-room encounters: after a marked vanilla room is resolved and travel is enabled, an Enter/Return versus Leave dialog appears. Hidden eligibility is a completed EventRoom at an Unknown map point in the physical realm; the 8% roll is independent of visible generation. This is an extension after a vanilla event, not a replacement event. Offers are consumed per realm/coordinate and cannot be rerolled by reopening the map. Re-entry reuses the retained mirror graph. Only Act I is enabled; per-Act extension awaits later mirror Act support.
+
+Verified v0.111.0 APIs: NNormalMapPoint.UpdateIcon and its _icon/_outline TextureRects, NMapScreen.Open/SetTravelEnabled, EventRoom.IsPreFinished, and existing guarded transitions. Original user-supplied purple cracked-mirror PNG is embedded unchanged and used for BOTH directions. No image generation or alternate portal artwork. Native map-state highlighting remains in place; appearance still requires visual verification.
+
+Validation: Release builds pass with zero warnings/errors; 1,710 map/policy checks across 24 seeds pass. 200,000 probability trials: zero/one/two/three Gates = 100343/89514/9939/204; hidden hits = 16011. Eight Harmony method patches registered and unregistered successfully under .NET 9 against the installed game assemblies. No game scenes or room rewards were executed by these tests. Actual gameplay and visual acceptance remain outstanding; do not call this a verified playable release.
+
+Non-saving experimental restrictions remain unchanged. See EXPERIMENTAL_TESTING.md for launch and test steps.
+
+---
+# Current stage: corresponding-floor return and Act exit
+
+This section supersedes earlier coordinate-mismatch limitations below. Installed v0.111.0 assembly SHA256 remains 0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9.
+
+Added RealmMapView: clone the destination topology using SerializableActMap/SavedActMap; retain missing historical coordinates as completed display points; when the current coordinate has no outgoing edges, connect its temporary anchor to the children of the nearest valid same-row destination node. No coordinate history, floor, room, inventory or reward is recreated by switching. Retained physical and Shardfields graphs remain unmodified. The displayed return map includes temporary historical nodes/anchor edges, so it is not visually identical at already-completed floors; future topology is preserved.
+
+Verified RunManager.EnterMapCoordInternal sets floor to row+1 and delegates room creation to the current vanilla Act. Its normal encounters/events/shop/rest/rewards and selected boss remain the placeholders. Verified EnterNextAct calls EnterAct, whose SetActInternal advances CurrentActIndex and clears coordinate history. The probe now releases its guard when CurrentActIndex is no longer zero, allowing ordinary Act II progression. Map marker is reinitialized after each view swap.
+
+Validation: Release build succeeded with zero warnings/errors. Updated tests passed 1,610 assertions across 24 seeds, including repeated realm switches through the boss row, unchanged physical topology, floor preservation, replay rejection and map serialization. These use actual game map objects with a simulated run fixture. Actual room execution, rewards, Godot UI, Harmony activation and boss-to-Act-II transition are NOT verified. The playable-loop definition of done is still pending those observations; this is a staged experimental build, not a certified functional release.
+
+Non-saving launch restrictions remain in force. See EXPERIMENTAL_TESTING.md. No custom monsters, art, events or random gates. Other mods that replace maps, special traversal relic behavior and persistent save/load are outside this stage. An in-run replacement of the active map is rejected by the probe. Do not call end and re-enter the probe during the same Act; the returned map is a RealmMapView rather than a new StandardActMap.
+
+---
 # The Shattered Spire — project notes
 
 ## Milestone 1 status — 2026-11-07
@@ -64,3 +90,33 @@ For a distributable archive after validation, zip `dist/ShatteredSpire` with its
 - Remote publication: development branch based on the bootstrap main commit; PR review is pending.
 
 Milestone 1 acceptance remains pending successful compilation, game loading, and PR review.
+
+## Milestone 2: first map experiment (2026-11-07)
+
+Inspected the supplied v0.111.0 sts2.dll (SHA256 0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9) locally. Decompiled inspection files remain outside the repository.
+
+Verified APIs: StandardActMap(Rng, ActModel, ...), RunState.Map, RunState.VisitedMapCoords, RunManager.EnterMapCoord, NMapScreen.SetMap, SerializableActMap.FromActMap and SavedActMap. EnterMapCoordInternal derives ActFloor from coordinate.row + 1. RunManager.ToSave captures only the active map for the current act. SaveManager.SaveRun also writes profile progress; RunSaveManager separately checks ShouldSave.
+
+Strategy: retain the exact physical map object, generate a second graph with a dedicated seeded RNG, and switch the active map without entering a room or rewriting progression. The probe retains one shared history and requires all historical coordinates to exist in the destination. Unsupported returns are refused rather than relocating or replaying a floor. This establishes a limited in-memory experiment; arbitrary return locations and persistent two-map saves require further work.
+
+Added shardfields_probe enter/return/end/status console command, discovered through the game's mod command scan. It requires an already established non-saving single-player test run and an open, travel-enabled Act I map. Ordinary main-menu saved runs are intentionally refused. No command to create a non-saving game session is supplied. Game test-harness integration and visual smoke testing remain pending.
+
+The active probe guards both map travel and room entry against old rows, same-floor alternative columns and skipped floors. SaveRun is suppressed during the probe. Vanilla room creation remains responsible for encounters and events. No custom monsters or random gates were added.
+
+Build: workspace-local SDK 9.0.320 installed; mod and test runner compiled with zero warnings/errors against supplied game assemblies. Earlier missing-SDK/game-path blockers are resolved. Tests use real game map generation/serialization and a run bookkeeping fixture: they do not execute actual rooms, rewards, Godot UI, or full run save/load. Do not treat fixture results as in-game verification.
+
+PowerShell-based Harmony registration verification was blocked because its CLR 10 is unsupported by the game's Harmony version. This does not establish a failure on the game's CLR 9, but runtime patch activation still needs verification there.
+
+Run tests after copying local.props.example to local.props and setting Sts2DataDir:
+
+    dotnet build ShatteredSpire.csproj -c Release
+    dotnet run --project tests/MapProbe.Tests.csproj -c Release -- "PATH_TO_GAME_DATA_DIRECTORY"
+
+This is an experimental development build, not a completed alternate Act. Persistence, unrestricted returns, multiplayer, UI/room/reward integration testing remain outstanding. Main is unchanged; development branch is dev/milestone-2-map-poc, based on Milestone 1.
+
+Final automated result: PASS, 1068 checks across 24/24 compatible Floor-6 maps; zero generation refusals. GitHub publication attempt failed because the connector's create_tree tool became unavailable during the session. Source and build retained locally; remote branch exists but has not received these changes.
+
+
+## Manual-session update
+Published the exact ad5564d file snapshot to GitHub as 804ab3f (different parent history). Added opt-in SHATTERED_SPIRE_EXPERIMENT=1 for new non-saving single-player runs, saved-run load rejection, and SaveRun suppression for the experimental process. Build passed with zero warnings/errors. Actual game UI, rewards, traversal and return remain unverified. A --version launch probe returned no diagnostic output, so it does not establish that the game can run interactively. See EXPERIMENTAL_TESTING.md for the manual test protocol.
+
