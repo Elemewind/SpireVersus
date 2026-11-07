@@ -1,3 +1,14 @@
+# Randomized Gate build — test first
+
+Use the same non-saving launch procedure below. In Act I, purple mirror icons mark existing rooms with visible Gates. Resolve that room and its rewards, then open the travel-enabled map: choose Enter or Leave. In Shardfields the identical icon offers Return or Leave. The normal room is not replaced. Hidden Gates have an independent 8% chance after a completed vanilla question-mark EVENT, not after a question-mark combat/shop. Leaving consumes that offer; reopening the map cannot reroll it.
+
+Visible gate count: 50% first, then 10% second, then 2% third (maximum three). Return-map gates use the same rule on a separate RNG stream. A particular run/path may have no usable Gate; the existing manual console triggers remain available for deterministic testing. Re-entry uses the same retained Shardfields map. Do not use shardfields_probe end mid-test, as it discards the probe.
+
+Test: follow a marked path; resolve rewards once; enter; complete several rooms; use a return Gate; verify floor/resources unchanged on switches; re-enter through another Gate; finish the vanilla placeholder boss and continue into Act II. Check Leave, repeated map opening, hidden-event offers, and the same icon on both maps. Gates are currently enabled only in Act I because later mirror Acts do not exist yet.
+
+Compilation, probability/connectivity simulation and Harmony registration passed. Actual dialog rendering, icon highlighting, encounters/rewards and Act exit are NOT gameplay-verified.
+
+---
 # Manual in-game transition test
 
 Target: supplied STS2 v0.111.0. This build compiles; actual gameplay is not yet verified. Earlier 1,068 checks used real map generation with simulated run bookkeeping, not combat or rewards.

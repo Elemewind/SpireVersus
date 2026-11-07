@@ -17,7 +17,7 @@ internal static class Program
 
     public static int Main(string[] args)
     {
-        if (args.Length != 1 || !File.Exists(Path.Combine(args[0], "sts2.dll")))
+        if ((args.Length != 1 && args.Length != 3) || !File.Exists(Path.Combine(args[0], "sts2.dll")))
         {
             Console.Error.WriteLine("Pass the game's data directory as the sole argument.");
             return 2;
@@ -28,6 +28,22 @@ internal static class Program
             var file = Path.Combine(data, name.Name + ".dll");
             return File.Exists(file) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(file) : null;
         };
+        if (args.Length == 3 && args[1] == "--patches")
+        {
+            var harmonyAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(data, "0Harmony.dll"));
+            var harmonyType = harmonyAssembly.GetType("HarmonyLib.Harmony")!;
+            var harmony = Activator.CreateInstance(harmonyType, "ShatteredSpire.TestPatchRegistration")!;
+            var mod = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[2]));
+            try
+            {
+                harmonyType.GetMethod("PatchAll", new[] { typeof(Assembly) })!.Invoke(harmony, new object[] { mod });
+                var methods = (IEnumerable<MethodBase>)harmonyType.GetMethod("GetPatchedMethods")!.Invoke(harmony, null)!;
+                foreach (var method in methods) Console.WriteLine($"Patched: {method.DeclaringType!.Name}.{method.Name}");
+                Console.WriteLine("Patch registration passed; gameplay was not executed.");
+                return 0;
+            }
+            finally { harmonyType.GetMethod("UnpatchAll")!.Invoke(harmony, new object[] { "ShatteredSpire.TestPatchRegistration" }); }
+        }
         return RunTests();
     }
 
@@ -36,6 +52,19 @@ internal static class Program
     {
         try
         {
+            var probabilityRng = new System.Random(90210);
+            int[] counts = new int[4];
+            int hiddenCount = 0;
+            for (int trial = 0; trial < 200000; trial++)
+            {
+                counts[GatePlan.RollCount(probabilityRng.NextDouble)]++;
+                if (GatePlan.RollHidden(probabilityRng.NextDouble)) hiddenCount++;
+            }
+            Check(Math.Abs((200000-counts[0])/200000d - .5) < .005, "First gate probability");
+            Check(Math.Abs((counts[2]+counts[3])/(double)(200000-counts[0]) - .1) < .005, "Second conditional probability");
+            Check(Math.Abs(counts[3]/(double)(counts[2]+counts[3]) - .02) < .005, "Third conditional probability");
+            Check(Math.Abs(hiddenCount/200000d - .08) < .005, "Hidden probability");
+            Console.WriteLine($"Probability sample: 0/1/2/3={string.Join('/',counts)}, hidden={hiddenCount}/200000");
             int generated = 0, refused = 0;
             for (ulong seed = 1; seed <= 24; seed++)
             {
@@ -43,6 +72,16 @@ internal static class Program
                 var run = new Fixture(seed);
                 var original = run.Map;
                 var signature = MirrorMapProbe.Signature(original);
+                var placementRng = new System.Random((int)seed);
+                var gates = GatePlan.Place(original, placementRng.NextDouble);
+                Check(gates.Count <= 3, "Gate cap exceeded");
+                var reachable = new HashSet<MapCoord>();
+                var pending = new Queue<MapPoint>(); pending.Enqueue(original.StartingMapPoint);
+                while (pending.TryDequeue(out var point))
+                    if (reachable.Add(point.coord)) foreach (var child in point.Children) pending.Enqueue(child);
+                Check(gates.All(reachable.Contains), "Unreachable gate");
+                Check(gates.All(c => c.row > 0 && c.row < original.GetRowCount()-1), "Gate on excluded floor");
+                Check(signature == MirrorMapProbe.Signature(original), "Gate placement changed graph");
                 var history = run.Visited.ToArray();
                 MirrorMapProbe probe;
                 try { Console.WriteLine("  generating second map"); probe = new MirrorMapProbe(run); }

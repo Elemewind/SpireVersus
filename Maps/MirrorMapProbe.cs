@@ -57,9 +57,12 @@ public sealed class MirrorMapProbe
         var target = new RealmMapView(toShardfields ? shardfields : physical, run.Visited);
         // This is not room entry. Never append coordinates, recreate a room, or grant rewards.
         run.Map = target;
+        bool previousRealm = InShardfields;
+        InShardfields = toShardfields;
         try { refreshMap(target); }
         catch
         {
+            InShardfields = previousRealm;
             run.Map = expected;
             try { refreshMap(expected); } catch { /* Original failure remains the diagnostic. */ }
             throw;

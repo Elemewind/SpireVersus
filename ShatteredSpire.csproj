@@ -10,6 +10,7 @@
     <NoWarn>$(NoWarn);MSB3270</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="assets/MirrorGate.png" LogicalName="ShatteredSpire.MirrorGate.png" />
     <Compile Remove="tests/**/*.cs" />
     <Reference Include="0Harmony">
       <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>

@@ -1,3 +1,16 @@
+# Current stage: randomized Mirror Gates
+
+Implemented Act-I visible and hidden Gates on the existing prototype. Visible count probabilities are conditional: 0/1/2/3 expected fractions 0.5/0.45/0.049/0.001. Separate named RNG streams govern physical visible gates, mirror return gates, and coordinate-keyed hidden rolls. Placement uses a reachability walk from the start, excludes starting/boss/pre-boss rows, caps at three unique nodes, and does not edit edges or room types. Return gates use the same distribution; manual return remains available for tests with none on the chosen route.
+
+Gates are optional post-room encounters: after a marked vanilla room is resolved and travel is enabled, an Enter/Return versus Leave dialog appears. Hidden eligibility is a completed EventRoom at an Unknown map point in the physical realm; the 8% roll is independent of visible generation. This is an extension after a vanilla event, not a replacement event. Offers are consumed per realm/coordinate and cannot be rerolled by reopening the map. Re-entry reuses the retained mirror graph. Only Act I is enabled; per-Act extension awaits later mirror Act support.
+
+Verified v0.111.0 APIs: NNormalMapPoint.UpdateIcon and its _icon/_outline TextureRects, NMapScreen.Open/SetTravelEnabled, EventRoom.IsPreFinished, and existing guarded transitions. Original user-supplied purple cracked-mirror PNG is embedded unchanged and used for BOTH directions. No image generation or alternate portal artwork. Native map-state highlighting remains in place; appearance still requires visual verification.
+
+Validation: Release builds pass with zero warnings/errors; 1,710 map/policy checks across 24 seeds pass. 200,000 probability trials: zero/one/two/three Gates = 100343/89514/9939/204; hidden hits = 16011. Eight Harmony method patches registered and unregistered successfully under .NET 9 against the installed game assemblies. No game scenes or room rewards were executed by these tests. Actual gameplay and visual acceptance remain outstanding; do not call this a verified playable release.
+
+Non-saving experimental restrictions remain unchanged. See EXPERIMENTAL_TESTING.md for launch and test steps.
+
+---
 # Current stage: corresponding-floor return and Act exit
 
 This section supersedes earlier coordinate-mismatch limitations below. Installed v0.111.0 assembly SHA256 remains 0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9.
