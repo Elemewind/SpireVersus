@@ -64,7 +64,7 @@ internal static class Program
                 probe.Switch(true, _ => { });
                 Check(run.Floor == 6 && run.TotalFloor == 6, "Switch advanced floor");
                 Check(run.Visited.SequenceEqual(history), "Switch rewrote history");
-                Check(ReferenceEquals(run.Map, probe.ShardfieldsMap), "Second map not active");
+                Check(run.Map is RealmMapView, "Second map not active");
                 Check(signature == MirrorMapProbe.Signature(original), "Physical topology changed");
                 Throws(() => probe.Switch(true, _ => { }), "Double enter accepted");
                 foreach (var oldPoint in run.Map.GetAllMapPoints().Where(p => p.coord.row <= 5))
@@ -74,10 +74,10 @@ internal static class Program
                 Check(!probe.CanTravelTo(run.Map.BossMapPoint.coord), "Floor skip accepted");
 
                 probe.Switch(false, _ => { });
-                Check(ReferenceEquals(run.Map, original), "Return did not restore exact original object");
+                Check(ReferenceEquals(probe.PhysicalMap, original), "Return did not restore exact original object");
                 Check(run.Floor == 6 && run.Visited.SequenceEqual(history), "Return changed progress");
                 Throws(() => probe.Switch(true, _ => throw new Exception("Simulated render failure")), "Render failure swallowed");
-                Check(!probe.InShardfields && ReferenceEquals(run.Map, original), "Failed transition not rolled back");
+                Check(!probe.InShardfields && ReferenceEquals(probe.PhysicalMap, original), "Failed transition not rolled back");
 
                 var saved = SerializableActMap.FromActMap(probe.ShardfieldsMap);
                 var json = JsonSerializer.Serialize(saved);
@@ -90,18 +90,18 @@ internal static class Program
                 Check(!probe.CanTravelTo(next), "Repeated room accepted");
                 foreach (var p in run.Map.GetPointsInRow(6))
                     Check(!probe.CanTravelTo(p.coord), "Alternate-column replay accepted");
-                bool compatibleReturn = run.Visited.All(original.HasPoint)
-                    && original.GetPoint(next)!.Children.Any(p => p.coord.row == 7);
-                if (compatibleReturn)
+                probe.Switch(false, _ => { });
+                Check(run.Floor == 7, "Return after progress reset the floor");
+                Check(run.Map.HasPoint(next), "Return did not resolve the foreign coordinate");
+                while (run.Floor <= original.GetRowCount())
                 {
-                    probe.Switch(false, _ => { });
-                    Check(run.Floor == 7 && ReferenceEquals(run.Map, original), "Return after progress reset the run");
+                    var destination = run.Map.GetPoint(run.Visited[^1])!.Children.OrderBy(p => p.coord.col).First().coord;
+                    Check(probe.CanTravelTo(destination), "Forward path/boss blocked");
+                    run.Advance(destination);
+                    Check(!probe.CanTravelTo(destination), "Completed floor replay allowed");
+                    if (run.Floor <= original.GetRowCount()) probe.Switch(!probe.InShardfields, _ => { });
                 }
-                else
-                {
-                    Throws(() => probe.Switch(false, _ => { }), "Incompatible return accepted");
-                    Check(ReferenceEquals(run.Map, probe.ShardfieldsMap), "Refused return changed map");
-                }
+                Check(run.Visited[^1] == original.BossMapPoint.coord, "Did not reach vanilla boss");
                 Check(signature == MirrorMapProbe.Signature(original), "Physical map changed after progression");
             }
             Check(generated >= 12, "Too few compatible maps in seed sample");

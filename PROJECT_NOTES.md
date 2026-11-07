@@ -1,3 +1,16 @@
+# Current stage: corresponding-floor return and Act exit
+
+This section supersedes earlier coordinate-mismatch limitations below. Installed v0.111.0 assembly SHA256 remains 0861BFA1DF347538D932F22D580E75420F08082792EB914E53B4882764ACDBE9.
+
+Added RealmMapView: clone the destination topology using SerializableActMap/SavedActMap; retain missing historical coordinates as completed display points; when the current coordinate has no outgoing edges, connect its temporary anchor to the children of the nearest valid same-row destination node. No coordinate history, floor, room, inventory or reward is recreated by switching. Retained physical and Shardfields graphs remain unmodified. The displayed return map includes temporary historical nodes/anchor edges, so it is not visually identical at already-completed floors; future topology is preserved.
+
+Verified RunManager.EnterMapCoordInternal sets floor to row+1 and delegates room creation to the current vanilla Act. Its normal encounters/events/shop/rest/rewards and selected boss remain the placeholders. Verified EnterNextAct calls EnterAct, whose SetActInternal advances CurrentActIndex and clears coordinate history. The probe now releases its guard when CurrentActIndex is no longer zero, allowing ordinary Act II progression. Map marker is reinitialized after each view swap.
+
+Validation: Release build succeeded with zero warnings/errors. Updated tests passed 1,610 assertions across 24 seeds, including repeated realm switches through the boss row, unchanged physical topology, floor preservation, replay rejection and map serialization. These use actual game map objects with a simulated run fixture. Actual room execution, rewards, Godot UI, Harmony activation and boss-to-Act-II transition are NOT verified. The playable-loop definition of done is still pending those observations; this is a staged experimental build, not a certified functional release.
+
+Non-saving launch restrictions remain in force. See EXPERIMENTAL_TESTING.md. No custom monsters, art, events or random gates. Other mods that replace maps, special traversal relic behavior and persistent save/load are outside this stage. An in-run replacement of the active map is rejected by the probe. Do not call end and re-enter the probe during the same Act; the returned map is a RealmMapView rather than a new StandardActMap.
+
+---
 # The Shattered Spire — project notes
 
 ## Milestone 1 status — 2026-11-07

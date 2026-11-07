@@ -23,7 +23,8 @@ public sealed class MapProbeCommand : AbstractConsoleCmd
 
     internal static bool OwnsCurrentRun()
     {
-        if (!ReferenceEquals(owner, RunManager.Instance.DebugOnlyGetState()))
+        if (!ReferenceEquals(owner, RunManager.Instance.DebugOnlyGetState())
+            || owner?.CurrentActIndex != 0)
         {
             Probe = null;
             owner = null;
@@ -54,11 +55,11 @@ public sealed class MapProbeCommand : AbstractConsoleCmd
                         Probe = new MirrorMapProbe(new LiveMapProbeRun(state));
                         owner = state;
                     }
-                    Probe.Switch(true, m => screen.SetMap(m, state.Rng.Seed, clearDrawings: false));
+                    Probe.Switch(true, m => { screen.SetMap(m, state.Rng.Seed, clearDrawings: false); screen.InitMarker(state.CurrentMapCoord!.Value); });
                     break;
                 case "return":
                     if (Probe == null) return new CmdResult(false, "Probe inactive.");
-                    Probe.Switch(false, m => screen.SetMap(m, state.Rng.Seed, clearDrawings: false));
+                    Probe.Switch(false, m => { screen.SetMap(m, state.Rng.Seed, clearDrawings: false); screen.InitMarker(state.CurrentMapCoord!.Value); });
                     break;
                 case "end":
                     if (Probe?.InShardfields == true) return new CmdResult(false, "Return to the Physical Realm before ending the probe.");

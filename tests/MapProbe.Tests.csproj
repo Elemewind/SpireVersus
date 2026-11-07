@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../Maps/IMapProbeRun.cs" Link="IMapProbeRun.cs" />
     <Compile Include="../Maps/MirrorMapProbe.cs" Link="MirrorMapProbe.cs" />
+    <Compile Include="../Maps/RealmMapView.cs" Link="RealmMapView.cs" />
     <Reference Include="sts2"><HintPath>$(Sts2DataDir)/sts2.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="GodotSharp"><HintPath>$(Sts2DataDir)/GodotSharp.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>

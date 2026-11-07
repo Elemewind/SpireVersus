@@ -10,6 +10,7 @@ public sealed class MirrorMapProbe
     private readonly ActMap physical;
     private readonly ActMap shardfields;
     private int highestFloor;
+    private ActMap active;
 
     public bool InShardfields { get; private set; }
     public ActMap PhysicalMap => physical;
@@ -23,13 +24,13 @@ public sealed class MirrorMapProbe
         if (run.Map is not StandardActMap)
             throw new InvalidOperationException("This first probe supports standard vanilla maps only.");
         physical = run.Map;
+        active = physical;
         highestFloor = run.Floor;
         if (!HistoryIsConsistent())
             throw new InvalidOperationException("Floor and coordinate history are inconsistent.");
 
         // A dedicated RNG leaves the physical generator and encounter RNG untouched.
-        // Rejection sampling keeps all historical coordinates resolvable in the map UI.
-        // No synthetic current node or alteration to the physical graph is necessary.
+        // RealmMapView supplies historical display points and a same-floor anchor.
         var physicalSignature = Signature(physical);
         for (int attempt = 0; attempt < 128; attempt++)
         {
@@ -37,8 +38,6 @@ public sealed class MirrorMapProbe
                 new Rng(run.Seed, $"ShatteredSpire.Shardfields.v1.{attempt}"),
                 run.Act, false, false, physical.SecondBossMapPoint != null);
             if (candidate.GetRowCount() == physical.GetRowCount()
-                && run.Visited.All(candidate.HasPoint)
-                && candidate.GetPoint(run.Visited[^1])!.Children.Any(p => p.coord.row == run.Floor)
                 && Signature(candidate) != physicalSignature)
             {
                 shardfields = candidate;
@@ -52,14 +51,10 @@ public sealed class MirrorMapProbe
     {
         if (toShardfields == InShardfields)
             throw new InvalidOperationException("Already in that realm.");
-        var expected = InShardfields ? shardfields : physical;
+        var expected = active;
         if (!ReferenceEquals(run.Map, expected) || !HistoryIsConsistent())
             throw new InvalidOperationException("Run/map changed outside the probe; refusing the transition.");
-        var target = toShardfields ? shardfields : physical;
-        if (!run.Visited.All(target.HasPoint)
-            || !target.GetPoint(run.Visited[^1])!.Children.Any(p => p.coord.row == run.Floor))
-            throw new InvalidOperationException("Destination cannot represent the current history and next floor; transition refused.");
-
+        var target = new RealmMapView(toShardfields ? shardfields : physical, run.Visited);
         // This is not room entry. Never append coordinates, recreate a room, or grant rewards.
         run.Map = target;
         try { refreshMap(target); }
@@ -69,6 +64,7 @@ public sealed class MirrorMapProbe
             try { refreshMap(expected); } catch { /* Original failure remains the diagnostic. */ }
             throw;
         }
+        active = target;
         InShardfields = toShardfields;
         highestFloor = Math.Max(highestFloor, run.Floor);
     }
@@ -76,7 +72,7 @@ public sealed class MirrorMapProbe
     public bool CanTravelTo(MapCoord destination)
     {
         if (!HistoryIsConsistent()
-            || !ReferenceEquals(run.Map, InShardfields ? shardfields : physical)) return false;
+            || !ReferenceEquals(run.Map, active)) return false;
         highestFloor = Math.Max(highestFloor, run.Floor);
         // Game v0.111.0 computes next ActFloor as destination.row + 1.
         // Guard floors, not just coordinates: another column on an old row is also a replay.
