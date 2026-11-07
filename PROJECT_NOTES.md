@@ -90,3 +90,7 @@ This is an experimental development build, not a completed alternate Act. Persis
 
 Final automated result: PASS, 1068 checks across 24/24 compatible Floor-6 maps; zero generation refusals. GitHub publication attempt failed because the connector's create_tree tool became unavailable during the session. Source and build retained locally; remote branch exists but has not received these changes.
 
+
+## Manual-session update
+Published the exact ad5564d file snapshot to GitHub as 804ab3f (different parent history). Added opt-in SHATTERED_SPIRE_EXPERIMENT=1 for new non-saving single-player runs, saved-run load rejection, and SaveRun suppression for the experimental process. Build passed with zero warnings/errors. Actual game UI, rewards, traversal and return remain unverified. A --version launch probe returned no diagnostic output, so it does not establish that the game can run interactively. See EXPERIMENTAL_TESTING.md for the manual test protocol.
+

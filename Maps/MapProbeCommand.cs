@@ -105,7 +105,7 @@ internal static class ProbeSaveGuard
 {
     private static bool Prefix(ref Task __result)
     {
-        if (!MapProbeCommand.OwnsCurrentRun()) return true;
+        if (!ExperimentalSession.Enabled && !MapProbeCommand.OwnsCurrentRun()) return true;
         __result = Task.CompletedTask;
         return false;
     }
