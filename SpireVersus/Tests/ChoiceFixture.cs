@@ -7,6 +7,8 @@ public sealed class ChoiceFixture : IDuelEffects, IDuelChoiceEffects
     private Func<int,int,Task<int>> choose;
     private Task<int> answer;
     private TaskCompletionSource<bool> destination;
+    public bool ThrowOnResume { get; set; }
+    public bool Cancelled { get; private set; }
     public int Resumed { get; private set; }
     public void BindChoices(Func<int,int,DuelCard> cards, Func<int,int,int> indices, Func<int,int,Task<int>> select) => choose = select;
     public Task<bool> StartCard(int seat,DuelCard kind,int index,int target,Action<int> queue)
@@ -19,10 +21,11 @@ public sealed class ChoiceFixture : IDuelEffects, IDuelChoiceEffects
     {
         if (!answer.IsCompleted || destination.Task.IsCompleted) return;
         if (answer.Result != 1) throw new Exception("Wrong private choice");
+        if (ThrowOnResume) throw new InvalidOperationException("Fixture failure");
         Resumed++;
         destination.SetResult(false);
     }
-    public void CancelPlay() => destination?.TrySetCanceled();
+    public void CancelPlay() { Cancelled = true; destination?.TrySetCanceled(); }
     public int Block(int s) => 0;
     public void BeginTurn(int s) {}
     public void GainBlock(int s,int n) {}
@@ -104,4 +107,27 @@ public sealed class PileFixture : ICheckpointDeck, IDuelPileOwner, IDuelEffects
     public bool TargetsEnemy(DuelCard c)=>true;
     public void PlayCard(int s,DuelCard c,int t,Action<int> q)=>throw new Exception();
     public void UsePotion(int s)=>throw new Exception();
+}
+
+public static class ScopeFixture
+{
+    public static void Verify()
+    {
+        var owner = new object();
+        DuelThreadScope<object>.Run(owner, () =>
+        {
+            if (DuelThreadScope<object>.Active != owner) throw new Exception("Missing scope");
+            object worker = owner;
+            var thread = new System.Threading.Thread(() => worker = DuelThreadScope<object>.Active);
+            thread.Start();
+            thread.Join();
+            if (worker != null) throw new Exception("Scope leaked to worker");
+            try { DuelThreadScope<object>.Run(new object(), () => {}); throw new Exception("Mixed scopes"); }
+            catch (InvalidOperationException) {}
+            try { DuelThreadScope<object>.Run(owner, () => throw new OperationCanceledException()); }
+            catch (OperationCanceledException) {}
+            if (DuelThreadScope<object>.Active != owner) throw new Exception("Lost outer scope");
+        });
+        if (DuelThreadScope<object>.Active != null) throw new Exception("Leaked owner");
+    }
 }

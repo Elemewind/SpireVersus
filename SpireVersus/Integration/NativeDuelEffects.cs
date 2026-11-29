@@ -31,6 +31,20 @@ namespace SpireVersus.Integration
     internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects, IDuelAttackSettlement, IDuelPileOwner
     {
         [ThreadStatic] private static NativeDuelEffects current;
+        private readonly CombatManager checkpointManager;
+        private static bool ResolveManager(ref CombatManager __result)
+        {
+            var isolated = DuelThreadScope<CombatManager>.Active;
+            if (isolated == null) return true;
+            __result = isolated;
+            return false;
+        }
+        private void WithManager(Action action)
+        {
+            if (checkpointManager == null) action();
+            else DuelThreadScope<CombatManager>.Run(checkpointManager,action);
+        }
+
         private readonly Player[] players;
         private readonly CardModel[][] instances = new CardModel[2][];
         public void MoveCard(int actor,int index,DuelPile pile)
@@ -38,7 +52,7 @@ namespace SpireVersus.Integration
             var destination = pile switch { DuelPile.Hand => PileType.Hand, DuelPile.Draw => PileType.Draw,
                 DuelPile.Discard => PileType.Discard, DuelPile.Play => PileType.Play,
                 _ => throw new ArgumentOutOfRangeException(nameof(pile)) };
-            MoveInstance(instances[actor][index],destination);
+            WithManager(() => MoveInstance(instances[actor][index],destination));
         }
 
         private static void MoveInstance(CardModel card,PileType destination)
@@ -74,7 +88,13 @@ namespace SpireVersus.Integration
         {
             this.checkpoint = checkpoint;
             players = new[] { host, client };
+            checkpointManager = checkpoint ? (CombatManager)Activator.CreateInstance(typeof(CombatManager),true) : null;
             room = new CombatRoom(combat);
+            WithManager(() => InitializePlayers(hp));
+        }
+
+        private void InitializePlayers(int hp)
+        {
             for (int actor = 0; actor < 2; actor++)
             {
                 Player p = players[actor];
@@ -143,6 +163,7 @@ namespace SpireVersus.Integration
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(NativeDuelEffects), callback));
             }
             Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
+            Patch(typeof(CombatManager),"get_Instance",m => true,nameof(ResolveManager));
             Patch(typeof(CardCmd), "DiscardAndDraw", m => m.GetParameters().Length == 3, nameof(DiscardAndDraw));
             Patch(typeof(CardSelectCmd), "FromHand", m => m.GetParameters().Length == 5, nameof(FromHand));
             Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
@@ -259,7 +280,7 @@ namespace SpireVersus.Integration
             seat = playSeat;
             damage = playQueue;
             SynchronizationContext.SetSynchronizationContext(playContext);
-            try { action(); }
+            try { WithManager(action); }
             finally { SynchronizationContext.SetSynchronizationContext(previous); current = null; damage = null; }
         }
         public void PumpPlay() => RunPlay(playContext.Drain);
@@ -295,7 +316,8 @@ namespace SpireVersus.Integration
             damage = queue;
             try
             {
-                Task task = effect();
+                Task task = null;
+                WithManager(() => task = effect());
                 if (!task.IsCompleted) throw new InvalidOperationException("Unexpected asynchronous duel effect.");
                 task.GetAwaiter().GetResult();
             }

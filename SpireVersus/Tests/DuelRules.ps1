@@ -114,3 +114,12 @@ if ($deck.DrawCards(2) -ne 2) { throw 'Discard and draw failed' }
 'Passed atomic identity-based hand discard and redraw.'
 [SettlementFixture]::Verify()
 [PileFixture]::Verify()
+
+[ScopeFixture]::Verify()
+$fx = [ChoiceFixture]::new()
+$fx.ThrowOnResume = $true
+$g = [SpireVersus.Combat.QuickDuel]::new([Random]::new(3),0,40,6,5,1,1,$fx,$null)
+if (!$g.Apply(0,0,'Play',0,0)) { throw 'Expected pending play' }
+try { $null=$g.Apply(0,1,'Choose',1,0); throw 'Expected fixture failure' } catch [Management.Automation.MethodInvocationException] {}
+if (!$fx.Cancelled -or $g.ChoiceMask(0) -ne 0 -or $g.Apply(0,1,'EndTurn',0,0)) { throw 'Faulted game accepted input' }
+'Passed checkpoint scope isolation, cancellation and faulted-play cleanup.'

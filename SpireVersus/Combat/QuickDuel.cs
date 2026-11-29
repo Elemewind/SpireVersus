@@ -272,6 +272,16 @@ namespace SpireVersus.Combat
 
         public bool Apply(int seat, uint sequence, DuelMove move, int slot, int target)
         {
+            try { return ApplyCore(seat,sequence,move,slot,target); }
+            catch
+            {
+                Abort();
+                throw;
+            }
+        }
+
+        private bool ApplyCore(int seat, uint sequence, DuelMove move, int slot, int target)
+        {
             if (!match.InDuel || Winner >= 0 || seat != Active || sequence != Sequence) return false;
             if (choice != null)
             {

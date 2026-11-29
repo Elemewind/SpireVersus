@@ -105,6 +105,25 @@ class Harness {
       clone.Deck.Cards[0].CurrentUpgradeLevel!=1||clone.GetPotionAtSlotIndex(1) is not BlockPotion||
       clone.Relics[0] is not Vajra||clone.Deck.Cards[0]==original.Deck.Cards[0]) return 1;
    var cp=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+   var liveManager=MegaCrit.Sts2.Core.Combat.CombatManager.Instance;
+   var liveState=liveManager.DebugOnlyGetState();
+   var duelManager=(MegaCrit.Sts2.Core.Combat.CombatManager)AccessTools.Field(type,"checkpointManager").GetValue(cp);
+   var withManager=AccessTools.Method(type,"WithManager");
+   var originalSnapshot=(byte[])AccessTools.Method(typeof(CheckpointPlayer),"Export").Invoke(saved,null);
+   try
+   {
+       withManager.Invoke(cp,new object[]{(Action)(() => {
+           if (!ReferenceEquals(MegaCrit.Sts2.Core.Combat.CombatManager.Instance,duelManager) ||
+               ReferenceEquals(liveManager.History,duelManager.History) ||
+               ReferenceEquals(liveManager.StateTracker,duelManager.StateTracker))
+               throw new Exception("Checkpoint manager isolation failed");
+           throw new OperationCanceledException();
+       })});
+       throw new Exception("Cancellation swallowed");
+   }
+   catch (TargetInvocationException e) when (e.InnerException is OperationCanceledException) {}
+   if (!ReferenceEquals(liveManager,MegaCrit.Sts2.Core.Combat.CombatManager.Instance) ||
+       !ReferenceEquals(liveState,liveManager.DebugOnlyGetState())) throw new Exception("Live manager leaked");
    cp.BeginTurn(0);
    int upgradedDamage=0;
    type.GetMethod("PlayCheckpointCard").Invoke(cp,new object[]{0,0,1,(Action<int>)(n=>upgradedDamage+=n)});
@@ -186,6 +205,7 @@ class Harness {
        if(!waitA.IsCompletedSuccessfully||!waitB.IsCompletedSuccessfully||waitA.Result==final||waitB.Result==final)
            throw new Exception("Checkpoint did not settle on both peers");
    }
+   if (!originalSnapshot.SequenceEqual((byte[])AccessTools.Method(typeof(CheckpointPlayer),"Export").Invoke(CheckpointPlayer.Capture(original),null))) throw new Exception("Original serialized player changed");
    if(original.Creature.CurrentHp!=17)throw new Exception("Run HP changed");
    Console.WriteLine("Two checkpoint sessions resumed after a regular duel and ended after the final rematches.");
    int priorBlock = fx.Block(0);
@@ -237,7 +257,40 @@ class Harness {
        cases++;
    }
    Console.WriteLine($"{cases} base/upgraded checkpoint card cases passed.");
-   return hooks.Length==27 ? 0 : 1;
+   // Authorized-runtime probe only. Production does not call the wrapper on an idle manager.
+   var probe=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+   var probeGame=new QuickDuel(new Random(5),0,1,1,0,1,1,probe,(ICheckpointDeck)probe);
+   var probeCard=((CardModel[][])AccessTools.Field(type,"instances").GetValue(probe))[0][0];
+   var defender=((Player[])AccessTools.Field(type,"players").GetValue(probe))[1].Creature;
+   var wrapper=AccessTools.Method(typeof(CardModel),"OnPlayWrapper");
+   var context=AccessTools.Field(type,"choices").GetValue(probe);
+   bool attempted=false;
+   try
+   {
+       var localContext=AccessTools.Field(type,"playContext");
+       localContext.SetValue(probe,Activator.CreateInstance(localContext.FieldType,true));
+       AccessTools.Method(type,"RunPlay").Invoke(probe,new object[]{(Action)(() => {
+           if (ReferenceEquals(MegaCrit.Sts2.Core.Combat.CombatManager.Instance,liveManager))
+               throw new Exception("Wrapper would use live manager");
+           attempted=true;
+           var task=(Task)wrapper.Invoke(probeCard,new object[]{context,defender,false,
+               default(MegaCrit.Sts2.Core.Entities.Cards.ResourceInfo),true});
+           if (!task.IsCompleted) throw new InvalidOperationException("Wrapper requires a live turn context");
+           task.GetAwaiter().GetResult();
+       })});
+   }
+   finally
+   {
+       AccessTools.Method(type,"CancelPlay").Invoke(probe,null);
+       if (!ReferenceEquals(liveManager,MegaCrit.Sts2.Core.Combat.CombatManager.Instance) ||
+           !ReferenceEquals(liveState,liveManager.DebugOnlyGetState()) ||
+           !originalSnapshot.SequenceEqual((byte[])AccessTools.Method(typeof(CheckpointPlayer),"Export")
+               .Invoke(CheckpointPlayer.Capture(original),null)))
+           throw new Exception("Wrapper probe modified independent state");
+   }
+   if (!attempted || probeCard.Pile?.Type==MegaCrit.Sts2.Core.Entities.Cards.PileType.Hand)
+       throw new Exception("Detached wrapper did not complete a card play");
+   return hooks.Length==28 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }
