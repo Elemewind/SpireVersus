@@ -102,3 +102,13 @@ if (($selection -join ',') -ne '2,0' -or ($masks -join ',') -ne '7,3,34') { thro
 $answers.Enqueue(5)
 if ([SpireVersus.Combat.HandSelection]::Select(3,0,2,$true,$request).Result.Length) { throw 'Optional skip' }
 'Passed ordered multi-select, minimum selection and optional skip.'
+
+$deck = [Activator]::CreateInstance($deckType, @([Random]::new(9), $null, 0, $null))
+$deck.DrawHand()
+foreach ($slot in 0..4) { $deck.Indices[$slot] = 10 + $slot }
+try { $deck.DiscardInstances([int[]](11,11)); throw 'Duplicate instance accepted' } catch [Management.Automation.MethodInvocationException] {}
+if ($deck.Hand[1] -eq 0) { throw 'Partial discard on invalid selection' }
+$deck.DiscardInstances([int[]](13,11))
+if ($deck.Hand[3] -ne 0 -or $deck.Hand[1] -ne 0 -or $deck.Hand[2] -eq 0) { throw 'Wrong instances discarded' }
+if ($deck.DrawCards(2) -ne 2) { throw 'Discard and draw failed' }
+'Passed atomic identity-based hand discard and redraw.'

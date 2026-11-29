@@ -28,7 +28,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly Player[] players;
@@ -117,6 +117,7 @@ namespace SpireVersus.Integration
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(NativeDuelEffects), callback));
             }
             Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
+            Patch(typeof(CardCmd), "DiscardAndDraw", m => m.GetParameters().Length == 3, nameof(DiscardAndDraw));
             Patch(typeof(CardSelectCmd), "FromHand", m => m.GetParameters().Length == 5, nameof(FromHand));
             Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
             Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
@@ -166,6 +167,34 @@ namespace SpireVersus.Integration
 
         public void BindChoices(Func<int,int,DuelCard> cards, Func<int,int,int> indices, Func<int,int,Task<int>> choose)
         { cardAt = cards; indexAt = indices; select = choose; }
+
+        private Action<int,int[]> discard;
+        public void BindDiscard(Action<int,int[]> handler) => discard = handler;
+
+        private static bool DiscardAndDraw(PlayerChoiceContext choiceContext, IEnumerable<CardModel> cardsToDiscard, int cardsToDraw, ref Task __result)
+        {
+            var d = current;
+            if (d == null) return true;
+            if (!d.checkpoint || d.discard == null || d.draw == null)
+                throw new NotSupportedException("Discard requires checkpoint instance identities.");
+            var deck = d.players[d.seat].Deck.Cards;
+            int actor = d.seat;
+            var cards = cardsToDiscard.ToArray();
+            var indices = cards.Select(card =>
+            {
+                for (int i = 0; i < deck.Count; i++)
+                    if (ReferenceEquals(deck[i],card)) return i;
+                return -1;
+            }).ToArray();
+            async Task Resolve()
+            {
+                d.discard(actor,indices);
+                foreach (var card in cards) await Hook.AfterCardDiscarded(d.combat,choiceContext,card);
+                d.draw(actor,cardsToDraw,null);
+            }
+            __result = Resolve();
+            return false;
+        }
 
         private static bool FromHand(Player player, CardSelectorPrefs prefs, Func<CardModel,bool> filter,
             ref Task<IEnumerable<CardModel>> __result)

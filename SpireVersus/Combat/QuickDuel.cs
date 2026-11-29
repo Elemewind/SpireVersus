@@ -67,6 +67,23 @@ namespace SpireVersus.Combat
             return drawn;
         }
 
+        public void DiscardInstances(int[] indices)
+        {
+            int slots = 0;
+            foreach (int index in indices)
+            {
+                int found = -1;
+                for (int slot = 0; slot < Hand.Length; slot++)
+                    if (Hand[slot] != DuelCard.Empty && Indices[slot] == index && index >= 0) found = slot;
+                if (found < 0 || (slots & (1 << found)) != 0)
+                    throw new InvalidOperationException("Discard requires distinct cards in the active hand.");
+                slots |= 1 << found;
+            }
+            foreach (int index in indices)
+                for (int slot = 0; slot < Hand.Length; slot++)
+                    if (Hand[slot] != DuelCard.Empty && Indices[slot] == index) { Discard(slot); break; }
+        }
+
         public void Recycle(DuelCard card, int index) => discard.Add((card,index));
 
         public void Discard(int slot, bool recycle = true)
@@ -94,6 +111,8 @@ namespace SpireVersus.Combat
         int EnergyFor(int seat);
         void SpendEnergy(int seat,int amount);
     }
+
+    public interface IDuelDiscardEffects { void BindDiscard(Action<int,int[]> discard); }
 
     public interface IDuelPileResult { bool PlayedToDiscard { get; } }
 
@@ -214,6 +233,8 @@ namespace SpireVersus.Combat
             decks = new[] { new DuelDeck(random, effects, 0, roster), new DuelDeck(random, effects, 1, roster) };
             if (effects is IDuelDrawEffects drawing)
                 drawing.BindDraw((actor,count,received) => decks[actor].DrawCards(count,received));
+            if (effects is IDuelDiscardEffects discarding)
+                discarding.BindDiscard((actor,indices) => decks[actor].DiscardInstances(indices));
             if (effects is IDuelChoiceEffects selecting)
                 selecting.BindChoices(Card,(actor,slot) => decks[actor].Indices[slot],SelectSlot);
             BeginTurn();

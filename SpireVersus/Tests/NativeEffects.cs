@@ -217,7 +217,7 @@ class Harness {
        cases++;
    }
    Console.WriteLine($"{cases} base/upgraded checkpoint card cases passed.");
-   return hooks.Length==25 ? 0 : 1;
+   return hooks.Length==26 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }
