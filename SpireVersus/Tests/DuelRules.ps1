@@ -68,3 +68,19 @@ if ($results.Count) { throw 'Early hit result' }
 $m.EndTurn(1,$m.Revision,2)
 if (($results -join ',') -ne '0,5') { throw 'Incorrect blocked, lethal or cancelled hit result' }
 'Passed ordered callbacks for blocked and lethal hits.'
+
+$m = [SpireVersus.Combat.DuelMatch]::new(1,0)
+$m.BeginCheckpoint(4,4,4,4,$false)
+$a = $m.QueueHitResult(0,$m.Revision,3)
+$b = $m.QueueHitResult(0,$m.Revision,4)
+$c = $m.QueueHitResult(0,$m.Revision,1)
+$m.EndTurn(0,$m.Revision,0)
+if ($a.IsCompleted -or $m.Active -ne 1) { throw 'Attacker waiting blocked handoff' }
+$m.EndTurn(1,$m.Revision,2)
+if ($a.Result -ne 1 -or $b.Result -ne 3 -or !$c.IsCanceled) { throw 'Deferred results crossed lethal settlement' }
+$m = [SpireVersus.Combat.DuelMatch]::new(1,0)
+$m.BeginCheckpoint(4,4,4,4,$false)
+$a = $m.QueueHitResult(0,$m.Revision,1)
+$m.Abort()
+if (!$a.IsCanceled -or $m.InDuel) { throw 'Abandoned result left pending' }
+'Passed deferred result handoff, lethal cancellation and abort.'

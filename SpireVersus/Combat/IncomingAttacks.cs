@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace SpireVersus.Combat
 {
@@ -13,14 +14,25 @@ namespace SpireVersus.Combat
         public void Enqueue(ulong attackerId, int amount, Action<int> resolved = null)
         {
             if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));
-            pending.Enqueue(new IncomingHit(attackerId, amount, resolved));
+            pending.Enqueue(new IncomingHit(attackerId, amount, resolved, null));
+        }
+
+        internal Task<int> EnqueueResult(ulong attackerId, int amount)
+        {
+            if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));
+            var completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending.Enqueue(new IncomingHit(attackerId, amount, null, completion));
+            return completion.Task;
         }
 
         // Consume one hit so the caller can handle reactions or lethal damage
         // before applying another. Clear remaining hits when the duel ends.
         public IncomingHit TakeNext() => pending.Dequeue();
 
-        public void Clear() => pending.Clear();
+        public void Clear()
+        {
+            while (pending.Count > 0) pending.Dequeue().Completion?.TrySetCanceled();
+        }
     }
 
     public readonly struct IncomingHit
@@ -30,8 +42,11 @@ namespace SpireVersus.Combat
 
         internal Action<int> Resolved { get; }
 
-        internal IncomingHit(ulong attackerId, int amount, Action<int> resolved)
+        internal TaskCompletionSource<int> Completion { get; }
+
+        internal IncomingHit(ulong attackerId, int amount, Action<int> resolved, TaskCompletionSource<int> completion)
         {
+            Completion = completion;
             Resolved = resolved;
             AttackerId = attackerId;
             Amount = amount;

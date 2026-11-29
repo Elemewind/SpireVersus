@@ -65,6 +65,20 @@ namespace SpireVersus.Combat
             Revision++;
         }
 
+        public System.Threading.Tasks.Task<int> QueueHitResult(int player, long revision, int amount)
+        {
+            CheckTurn(player, revision);
+            var result = incoming[1-player].EnqueueResult((ulong)player, amount);
+            Revision++;
+            return result;
+        }
+
+        public void Abort()
+        {
+            InDuel = false;
+            foreach (var queue in incoming) queue.Clear();
+        }
+
         // Pure rules for basic attacks. The native adapter must supply actual Block.
         public void EndTurn(int player, long revision, int block)
         {
@@ -87,8 +101,19 @@ namespace SpireVersus.Combat
             {
                 var hit = queue.TakeNext();
                 int before = health[player];
-                health[player] = resolveHp(hit);
-                hit.Resolved?.Invoke(Math.Max(0, before - health[player]));
+                try
+                {
+                    health[player] = resolveHp(hit);
+                    int lost = Math.Max(0, before - health[player]);
+                    hit.Completion?.TrySetResult(lost);
+                    hit.Resolved?.Invoke(lost);
+                }
+                catch (Exception error)
+                {
+                    hit.Completion?.TrySetException(error);
+                    Abort();
+                    throw;
+                }
                 if (health[player] == 0)
                 {
                     FinishDefeat(player);

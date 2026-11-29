@@ -129,6 +129,7 @@ namespace SpireVersus.Network
         {
             if (disposed) return;
             disposed = true;
+            game?.Abort();
             service.UnregisterMessageHandler<DuelRequest>(ReceiveRequest);
             service.UnregisterMessageHandler<DuelView>(ReceiveView);
         }

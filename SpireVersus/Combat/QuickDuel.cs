@@ -131,6 +131,7 @@ namespace SpireVersus.Combat
         public int Strength(int seat) => effects?.Strength(seat) ?? 0;
         public uint Sequence { get; private set; }
         public int Active => match.Active;
+        internal void Abort() => match.Abort();
         public int Winner => match.Winner;
         public int Energy { get; private set; }
         public int Hp(int seat) => match.Health(seat);
