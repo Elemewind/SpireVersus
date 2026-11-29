@@ -164,7 +164,7 @@ namespace SpireVersus.Combat
 
         private Task<int> SelectSlot(int seat, int mask)
         {
-            if (choice != null || seat != Active || mask <= 0 || (mask & ~31) != 0)
+            if (choice != null || seat != Active || mask <= 0 || (mask & ~63) != 0)
                 throw new InvalidOperationException("Invalid duel choice.");
             choiceSeat = seat;
             choiceMask = mask;
@@ -233,7 +233,7 @@ namespace SpireVersus.Combat
             if (!match.InDuel || Winner >= 0 || seat != Active || sequence != Sequence) return false;
             if (choice != null)
             {
-                if (move != DuelMove.Choose || seat != choiceSeat || (uint)slot >= 5 ||
+                if (move != DuelMove.Choose || seat != choiceSeat || (uint)slot > HandSelection.Finish ||
                     (choiceMask & (1 << slot)) == 0 || target != seat) return false;
                 var pending = choice;
                 choice = null;

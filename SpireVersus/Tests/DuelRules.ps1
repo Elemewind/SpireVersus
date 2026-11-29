@@ -92,3 +92,13 @@ if ($g.Apply(0,1,'EndTurn',0,0) -or $g.Apply(1,1,'Choose',1,1) -or $g.Apply(0,1,
 if (!$g.Apply(0,1,'Choose',1,0) -or $g.Apply(0,1,'Choose',1,0) -or $fx.Resumed -ne 1 -or $g.ChoiceMask(0) -ne 0) { throw 'Choice replay' }
 if (!$g.Apply(0,2,'EndTurn',0,0)) { throw 'Choice blocked handoff' }
 'Passed private choice ownership, stale submission, destination completion and handoff.'
+
+$answers = [Collections.Generic.Queue[int]]::new()
+foreach ($slot in 2,0,5) { $answers.Enqueue($slot) }
+$masks = [Collections.Generic.List[int]]::new()
+$request = [Func[int,Threading.Tasks.Task[int]]]{ param($mask) $masks.Add($mask); [Threading.Tasks.Task]::FromResult($answers.Dequeue()) }
+$selection = [SpireVersus.Combat.HandSelection]::Select(7,2,3,$false,$request).GetAwaiter().GetResult()
+if (($selection -join ',') -ne '2,0' -or ($masks -join ',') -ne '7,3,34') { throw 'Ordered multi-select bounds' }
+$answers.Enqueue(5)
+if ([SpireVersus.Combat.HandSelection]::Select(3,0,2,$true,$request).Result.Length) { throw 'Optional skip' }
+'Passed ordered multi-select, minimum selection and optional skip.'

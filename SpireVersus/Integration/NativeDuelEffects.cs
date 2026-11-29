@@ -172,8 +172,7 @@ namespace SpireVersus.Integration
         {
             var d = current;
             if (d == null) return true;
-            if (player != d.players[d.seat] || d.select == null || prefs.MinSelect != 1 ||
-                prefs.MaxSelect != 1 || prefs.Cancelable || !d.checkpoint)
+            if (player != d.players[d.seat] || d.select == null || !d.checkpoint)
                 throw new NotSupportedException("Unsupported duel hand selection.");
             int mask = 0;
             var options = new CardModel[5];
@@ -185,7 +184,13 @@ namespace SpireVersus.Integration
                 options[slot] = candidate;
                 mask |= 1 << slot;
             }
-            async Task<IEnumerable<CardModel>> Choose() => new[]{ options[await d.select(d.seat,mask)] };
+            int actor = d.seat;
+            async Task<IEnumerable<CardModel>> Choose()
+            {
+                var slots = await HandSelection.Select(mask,prefs.MinSelect,prefs.MaxSelect,prefs.Cancelable,
+                    allowed => d.select(actor,allowed));
+                return slots.Select(slot => options[slot]).ToArray();
+            }
             __result = mask == 0 ? Task.FromResult<IEnumerable<CardModel>>(Array.Empty<CardModel>()) : Choose();
             return false;
         }

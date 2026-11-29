@@ -103,7 +103,11 @@ namespace SpireVersus.Integration
                 if (selected >= 0) link.Submit(DuelMove.Play, (byte)selected, (byte)(1 - link.Seat));
             });
             aim.SetText("Opponent");
-            end = ActionButton(0.83f, 0.91f, () => link.Submit(DuelMove.EndTurn, 0, 0));
+            end = ActionButton(0.83f, 0.91f, () =>
+            {
+                if (link.View.ChoiceMask == 0) link.Submit(DuelMove.EndTurn,0,0);
+                else link.Submit(DuelMove.Choose,HandSelection.Finish,(byte)link.Seat);
+            });
             end.SetText("End Turn");
             potion = ActionButton(0.55f, 0.91f, () => link.Submit(DuelMove.Potion, 0, (byte)link.Seat));
             potion.SetText("Block Potion");
@@ -167,7 +171,8 @@ namespace SpireVersus.Integration
             aim.SetEnabled(false);
             var v = link.View;
             bool turn = link.Started && v.Winner < 0 && v.Active == link.Seat;
-            end.SetEnabled(turn);
+            end.SetText(v.ChoiceMask == 0 ? "End Turn" : "Done");
+            end.SetEnabled(turn && (v.ChoiceMask == 0 || (v.ChoiceMask & HandSelection.FinishBit) != 0));
             for (int i=0;i<2;i++)
             {
                 int amount=i==0?v.Poison:v.OpponentPoison;
