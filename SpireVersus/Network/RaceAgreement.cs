@@ -13,6 +13,7 @@ namespace SpireVersus.Network
         public byte Protocol;
         public ulong Session;
         public LobbyStep Step;
+        public bool Checkpoints, Progressive;
         public bool ShouldBroadcast => false;
         public bool ShouldBuffer => false;
         public NetTransferMode Mode => NetTransferMode.Reliable;
@@ -21,13 +22,13 @@ namespace SpireVersus.Network
         {
             w.WriteByte(Protocol);
             w.WriteULong(Session);
-            w.WriteByte((byte)Step);
+            w.WriteByte((byte)Step); w.WriteBool(Checkpoints); w.WriteBool(Progressive);
         }
         public void Deserialize(PacketReader r)
         {
             Protocol = r.ReadByte();
             Session = r.ReadULong();
-            Step = (LobbyStep)r.ReadByte();
+            Step = (LobbyStep)r.ReadByte(); Checkpoints = r.ReadBool(); Progressive = r.ReadBool();
         }
     }
 
@@ -39,15 +40,20 @@ namespace SpireVersus.Network
         private readonly ulong peer;
         private readonly bool host;
         private ulong session;
+        public ulong Session => session;
+        public bool Checkpoints { get; }
+        public bool Progressive { get; }
         private bool offered;
         private bool disposed;
         public RaceLink Link { get; private set; }
         public bool Ready { get; private set; }
         public event Action Agreed;
 
-        public RaceAgreement(INetGameService service, ulong peer, ulong hostSession)
+        public RaceAgreement(INetGameService service, ulong peer, ulong hostSession, bool checkpoints = false, bool progressive = false)
         {
             this.service = service ?? throw new ArgumentNullException(nameof(service));
+            Checkpoints = checkpoints;
+            Progressive = progressive;
             host = service.Type == NetGameType.Host;
             if ((!host && service.Type != NetGameType.Client) || host != (hostSession != 0) ||
                 service.NetId == peer) throw new ArgumentException("Invalid race lobby.");
@@ -64,11 +70,11 @@ namespace SpireVersus.Network
 
         private void Send(LobbyStep step, ulong id) =>
             service.SendMessage(new RaceLobbyMessage { Protocol = ProgressMessage.CurrentProtocol,
-                Session = id, Step = step }, peer);
+                Session = id, Step = step, Checkpoints = Checkpoints, Progressive = Progressive }, peer);
 
         private void Receive(RaceLobbyMessage m, ulong sender)
         {
-            if (disposed || sender != peer || m.Protocol != ProgressMessage.CurrentProtocol) return;
+            if (disposed || sender != peer || m.Checkpoints != Checkpoints || m.Progressive != Progressive || m.Protocol != ProgressMessage.CurrentProtocol) return;
             if (host && m.Step == LobbyStep.Listening && m.Session == 0 && !Ready)
             {
                 Link ??= new RaceLink(service, peer, session);
@@ -100,3 +106,5 @@ namespace SpireVersus.Network
         }
     }
 }
+
+

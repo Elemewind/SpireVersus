@@ -33,12 +33,14 @@ namespace SpireVersus.Network
         public uint Sequence;
         public int Active, Winner, Hp, OpponentHp, Block, OpponentBlock, Incoming, Outgoing, Energy;
         public bool Potion;
-        public int Stars, Strength;
+        public int Stars, Strength, Poison, OpponentPoison;
         public DuelCard Played;
         public int Actor;
         // Five four-bit identifiers, only for the recipient's hand.
-        public uint Hand;
-        public DuelCard Card(int slot) => (DuelCard)((Hand >> (4 * slot)) & 15);
+        public ulong Hand;
+        public uint Upgrades;
+        public int Upgrade(int slot) => (int)((Upgrades >> (slot*4)) & 15);
+        public DuelCard Card(int slot) => (DuelCard)((Hand >> (8 * slot)) & 255);
         public bool ShouldBroadcast => false;
         public bool ShouldBuffer => false;
         public NetTransferMode Mode => NetTransferMode.Reliable;
@@ -48,18 +50,20 @@ namespace SpireVersus.Network
             w.WriteULong(Session); w.WriteULong(ClientNonce); w.WriteUInt(Sequence); w.WriteInt(Active); w.WriteInt(Winner);
             w.WriteInt(Hp); w.WriteInt(OpponentHp); w.WriteInt(Block); w.WriteInt(OpponentBlock);
             w.WriteInt(Incoming); w.WriteInt(Outgoing); w.WriteInt(Energy);
-            w.WriteBool(Potion); w.WriteInt(Stars); w.WriteInt(Strength);
-            w.WriteByte((byte)Played); w.WriteInt(Actor); w.WriteUInt(Hand);
+            w.WriteBool(Potion); w.WriteInt(Stars); w.WriteInt(Strength); w.WriteInt(Poison); w.WriteInt(OpponentPoison);
+            w.WriteByte((byte)Played); w.WriteInt(Actor); w.WriteULong(Hand); w.WriteUInt(Upgrades);
         }
         public void Deserialize(PacketReader r)
         {
             Session = r.ReadULong(); ClientNonce = r.ReadULong(); Sequence = r.ReadUInt(); Active = r.ReadInt(); Winner = r.ReadInt();
             Hp = r.ReadInt(); OpponentHp = r.ReadInt(); Block = r.ReadInt(); OpponentBlock = r.ReadInt();
             Incoming = r.ReadInt(); Outgoing = r.ReadInt(); Energy = r.ReadInt();
-            Potion = r.ReadBool(); Stars = r.ReadInt(); Strength = r.ReadInt();
-            Played = (DuelCard)r.ReadByte(); Actor = r.ReadInt(); Hand = r.ReadUInt();
+            Potion = r.ReadBool(); Stars = r.ReadInt(); Strength = r.ReadInt(); Poison = r.ReadInt(); OpponentPoison = r.ReadInt();
+            Played = (DuelCard)r.ReadByte(); Actor = r.ReadInt(); Hand = r.ReadULong(); Upgrades = r.ReadUInt();
         }
     }
 }
+
+
 
 

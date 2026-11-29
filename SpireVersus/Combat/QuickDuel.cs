@@ -3,25 +3,36 @@ using System.Collections.Generic;
 
 namespace SpireVersus.Combat
 {
-    public enum DuelCard : byte { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars }
+    public enum DuelCard : byte { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars, StrikeSilent, DefendSilent, StrikeDefect, DefendDefect, StrikeRegent, DefendRegent, StrikeNecrobinder, DefendNecrobinder, StrikeFool, DefendFool, PoisonedStab }
     public enum DuelMove : byte { Join, Play, EndTurn, Leave, Potion }
 
     // Host-owned private deck for a predefined Quick Duel loadout.
     internal sealed class DuelDeck
     {
-        private readonly List<DuelCard> draw = new List<DuelCard>();
-        private readonly List<DuelCard> discard = new List<DuelCard>();
+        private readonly List<(DuelCard card, int index)> draw = new List<(DuelCard card, int index)>();
+        private readonly List<(DuelCard card, int index)> discard = new List<(DuelCard card, int index)>();
         private readonly Random random;
+        public readonly int[] Indices = new int[5];
         public readonly DuelCard[] Hand = new DuelCard[5];
 
-        public DuelDeck(Random random, IDuelEffects effects, int seat)
+        public DuelDeck(Random random, IDuelEffects effects, int seat, ICheckpointDeck roster)
         {
             this.random = random;
-            for (int i = 0; i < 5; i++) { discard.Add(DuelCard.Strike); discard.Add(DuelCard.Defend); }
+            if (roster != null)
+            {
+                for (int i = 0; i < roster.Count(seat); i++)
+                {
+                    var id = roster.Kind(seat, i);
+                    if (id != DuelCard.Empty) discard.Add((id, i));
+                }
+                if (discard.Count == 0) throw new InvalidOperationException("No compatible checkpoint cards.");
+                return;
+            }
+            for (int i = 0; i < 5; i++) { discard.Add((DuelCard.Strike,-1)); discard.Add((DuelCard.Defend,-1)); }
             if (effects != null)
             {
-                discard[0] = DuelCard.TwinStrike;
-                if (effects.IsRegent(seat)) { discard[2] = DuelCard.Venerate; discard[3] = DuelCard.CloakOfStars; }
+                discard[0] = (DuelCard.TwinStrike,-1);
+                if (effects.IsRegent(seat)) { discard[2] = (DuelCard.Venerate,-1); discard[3] = (DuelCard.CloakOfStars,-1); }
             }
         }
 
@@ -40,14 +51,15 @@ namespace SpireVersus.Combat
                     }
                 }
                 int last = draw.Count - 1;
-                Hand[i] = draw[last];
+                if (last < 0) break;
+                (Hand[i], Indices[i]) = draw[last];
                 draw.RemoveAt(last);
             }
         }
 
         public void Discard(int slot)
         {
-            if (Hand[slot] != DuelCard.Empty) discard.Add(Hand[slot]);
+            if (Hand[slot] != DuelCard.Empty) discard.Add((Hand[slot], Indices[slot]));
             Hand[slot] = DuelCard.Empty;
         }
     }
@@ -62,6 +74,8 @@ namespace SpireVersus.Combat
 
     public interface IDuelEffects : IDuelCreatures
     {
+        int StartTurnHp(int actor);
+        int Poison(int actor);
         bool IsRegent(int actor);
         bool HasPotion(int actor);
         int Stars(int actor);
@@ -73,6 +87,17 @@ namespace SpireVersus.Combat
         void UsePotion(int actor);
     }
 
+    public interface ICheckpointDeck
+    {
+        int Upgrade(int actor, int index);
+        int Count(int actor);
+        DuelCard Kind(int actor, int index);
+        int EnergyCost(int actor, int index);
+        int StarCost(int actor, int index);
+        int MaxHp(int actor);
+        void PlayCheckpointCard(int actor, int index, int target, Action<int> queue);
+    }
+
     public sealed class QuickDuel
     {
         private readonly DuelDeck[] decks;
@@ -81,8 +106,10 @@ namespace SpireVersus.Combat
         private readonly int[] blocks = new int[2], intentions = new int[2];
         private readonly int strike, defend, strikeCost, defendCost;
         private readonly IDuelEffects effects;
+        private readonly ICheckpointDeck roster;
         public bool HasPotion(int seat) => effects?.HasPotion(seat) ?? false;
         public int Stars(int seat) => effects?.Stars(seat) ?? 0;
+        public int Poison(int seat) => effects?.Poison(seat) ?? 0;
         public int Strength(int seat) => effects?.Strength(seat) ?? 0;
         public uint Sequence { get; private set; }
         public int Active => match.Active;
@@ -90,14 +117,17 @@ namespace SpireVersus.Combat
         public int Energy { get; private set; }
         public int Hp(int seat) => match.Health(seat);
         public int Block(int seat) => creatures?.Block(seat) ?? blocks[seat];
+        public int Upgrade(int seat, int slot) => Card(seat,slot) == DuelCard.Empty ? 0 :
+            roster?.Upgrade(seat,decks[seat].Indices[slot]) ?? 0;
         public int Incoming(int seat) => intentions[seat];
         public DuelCard Card(int seat, int slot) => decks[seat].Hand[slot];
 
         public QuickDuel(Random random, int starter, int hp, int strike, int defend,
-            int strikeCost, int defendCost, IDuelCreatures creatures = null)
+            int strikeCost, int defendCost, IDuelCreatures creatures = null, ICheckpointDeck roster = null)
         {
             if (strike <= 0 || defend < 0 || strikeCost < 0 || defendCost < 0)
                 throw new ArgumentOutOfRangeException();
+            this.roster = roster;
             this.creatures = creatures;
             effects = creatures as IDuelEffects;
             this.strike = strike;
@@ -105,8 +135,9 @@ namespace SpireVersus.Combat
             this.strikeCost = strikeCost;
             this.defendCost = defendCost;
             match = new DuelMatch(1, starter);
-            match.BeginCheckpoint(hp, hp, hp, hp, true);
-            decks = new[] { new DuelDeck(random, effects, 0), new DuelDeck(random, effects, 1) };
+            int a = roster?.MaxHp(0) ?? hp, b = roster?.MaxHp(1) ?? hp;
+            match.BeginCheckpoint(a, a, b, b, true);
+            decks = new[] { new DuelDeck(random, effects, 0, roster), new DuelDeck(random, effects, 1, roster) };
             BeginTurn();
         }
 
@@ -116,6 +147,7 @@ namespace SpireVersus.Combat
             creatures?.BeginTurn(Active);
             blocks[Active] = 0;
             Energy = 3;
+            if(effects!=null) match.SyncActiveHp(effects.StartTurnHp(Active));
         }
 
         public bool Apply(int seat, uint sequence, DuelMove move, int slot, int target)
@@ -143,15 +175,20 @@ namespace SpireVersus.Combat
                 DuelCard card = Card(seat, slot);
                 if (card == DuelCard.Empty) return false;
                 bool attacks = effects?.TargetsEnemy(card) ?? (card == DuelCard.Strike);
-                int cost = effects?.Cost(card) ?? (attacks ? strikeCost : defendCost);
-                if (effects != null && effects.StarCost(card) > Stars(seat)) return false;
+                int index = decks[seat].Indices[slot];
+                int cost = roster?.EnergyCost(seat,index) ?? effects?.Cost(card) ?? (attacks ? strikeCost : defendCost);
+                if (effects != null && (roster?.StarCost(seat,index) ?? effects.StarCost(card)) > Stars(seat)) return false;
                 if (target != (attacks ? 1 - seat : seat) || cost > Energy) return false;
                 if (effects != null)
-                    effects.PlayCard(seat, card, target, amount =>
+                {
+                    void Queue(int amount)
                     {
                         match.QueueHit(seat, match.Revision, amount);
                         intentions[target] += amount;
-                    });
+                    }
+                    if (roster == null) effects.PlayCard(seat, card, target, Queue);
+                    else roster.PlayCheckpointCard(seat, index, target, Queue);
+                }
                 else if (attacks)
                 {
                     match.QueueHit(seat, match.Revision, strike);
@@ -168,6 +205,9 @@ namespace SpireVersus.Combat
         }
     }
 }
+
+
+
 
 
 

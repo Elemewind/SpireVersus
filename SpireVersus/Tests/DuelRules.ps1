@@ -27,3 +27,11 @@ $m.EndTurn(0, $m.Revision, 0)
 $m.EndTurn(1, $m.Revision, 0)
 if ($m.InDuel -or $m.Winner -ne 0) { throw 'Elimination' }
 'Passed delayed hits, duplicate rejection, Block, checkpoint HP, lives, rematch and elimination.'
+
+$s = [SpireVersus.Combat.CheckpointSeries]::new(3,0)
+if (!$s.Ready(0,$false,$false) -or $s.Ready(0,$false,$false) -or $s.BothReady) { throw 'Early or duplicate checkpoint' }
+if (!$s.Ready(0,$false,$true) -or !$s.Finish(0,0,0) -or $s.Finish(0,0,0)) { throw 'Checkpoint settlement' }
+if ($s.Lives(1) -ne 2 -or $s.Act -ne 1 -or $s.Starter -ne 1) { throw 'Carryover' }
+if (!$s.Ready(1,$true,$true) -or $s.Ready(1,$false,$false) -or !$s.Ready(1,$true,$false)) { throw 'Final agreement' }
+if (!$s.Finish(1,1,0) -or !$s.BothReady -or !$s.Finish(1,2,0) -or $s.Winner -ne 0 -or $s.Finish(1,3,0)) { throw 'Final showdown' }
+'Passed checkpoint readiness, mismatched act rules, duplicate result rejection, alternating starts and final elimination.'

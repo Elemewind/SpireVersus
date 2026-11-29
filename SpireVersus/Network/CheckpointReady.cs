@@ -1,0 +1,37 @@
+using System;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;
+using MegaCrit.Sts2.Core.Multiplayer.Transport;
+
+namespace SpireVersus.Network
+{
+    public struct CheckpointReady : INetMessage
+    {
+        public const int MaxRosterBytes = 256 * 1024;
+        public ulong Session;
+        public int Act;
+        public bool Final, Abort;
+        public byte[] Roster;
+        public bool ShouldBroadcast => false;
+        public bool ShouldBuffer => false;
+        public NetTransferMode Mode => NetTransferMode.Reliable;
+        public LogLevel LogLevel => LogLevel.Debug;
+        public void Serialize(PacketWriter w)
+        {
+            int n = Roster?.Length ?? 0;
+            if (n > MaxRosterBytes) throw new ArgumentOutOfRangeException(nameof(Roster));
+            w.WriteULong(Session); w.WriteInt(Act); w.WriteBool(Final); w.WriteBool(Abort); w.WriteInt(n);
+            if (n > 0) w.WriteBytes(Roster,n);
+        }
+        public void Deserialize(PacketReader r)
+        {
+            Session = r.ReadULong(); Act = r.ReadInt(); Final = r.ReadBool(); Abort = r.ReadBool();
+            int n = r.ReadInt();
+            if (n < 0 || n > MaxRosterBytes || (long)r.BitPosition + 8L*n > 8L*r.Buffer.Length)
+                throw new FormatException("Invalid checkpoint roster length.");
+            Roster = new byte[n];
+            if (n > 0) r.ReadBytes(Roster,n);
+        }
+    }
+}
+

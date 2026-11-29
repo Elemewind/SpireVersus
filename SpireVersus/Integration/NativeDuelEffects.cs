@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 using HarmonyLib;
@@ -24,7 +25,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly Player[] players;
@@ -73,9 +74,20 @@ namespace SpireVersus.Integration
         {
             DuelCard.Strike => ModelDb.Card<StrikeIronclad>(),
             DuelCard.Defend => ModelDb.Card<DefendIronclad>(),
+            DuelCard.PoisonedStab => ModelDb.Card<PoisonedStab>(),
             DuelCard.TwinStrike => ModelDb.Card<TwinStrike>(),
             DuelCard.Venerate => ModelDb.Card<Venerate>(),
             DuelCard.CloakOfStars => ModelDb.Card<CloakOfStars>(),
+            DuelCard.StrikeSilent => ModelDb.Card<StrikeSilent>(),
+            DuelCard.DefendSilent => ModelDb.Card<DefendSilent>(),
+            DuelCard.StrikeDefect => ModelDb.Card<StrikeDefect>(),
+            DuelCard.DefendDefect => ModelDb.Card<DefendDefect>(),
+            DuelCard.StrikeRegent => ModelDb.Card<StrikeRegent>(),
+            DuelCard.DefendRegent => ModelDb.Card<DefendRegent>(),
+            DuelCard.StrikeNecrobinder => ModelDb.Card<StrikeNecrobinder>(),
+            DuelCard.DefendNecrobinder => ModelDb.Card<DefendNecrobinder>(),
+            DuelCard.StrikeFool => ModelDb.Card<StrikeFool>(),
+            DuelCard.DefendFool => ModelDb.Card<DefendFool>(),
             _ => throw new ArgumentOutOfRangeException(nameof(id))
         };
 
@@ -89,6 +101,13 @@ namespace SpireVersus.Integration
             Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
             Patch(typeof(CreatureCmd), "GainBlock", m => m.GetParameters().Length == 5, nameof(GrantBlock));
             Patch(typeof(PowerCmd), "Apply", m => !m.IsGenericMethod, nameof(ApplyPower));
+            Patch(typeof(CreatureCmd),"Damage",m => {
+                var p=m.GetParameters();
+                return p.Length==6 && p[1].ParameterType==typeof(Creature) && p[2].ParameterType==typeof(decimal)
+                    && p[4].ParameterType==typeof(CardModel);
+            },nameof(PoisonDamage));
+            Patch(typeof(PowerCmd),"Decrement",m=>true,nameof(Decrease));
+            Patch(typeof(Cmd),"CustomScaledWait",m=>true,nameof(WaitDuringTick));
             Patch(typeof(PlayerCmd), "GainStars", m => true, nameof(GrantStars));
             Patch(typeof(CreatureCmd), "TriggerAnim", m => true, nameof(Animate));
         }
@@ -135,11 +154,49 @@ namespace SpireVersus.Integration
             return false;
         }
 
+        private bool tickingPoison;
+        public int Poison(int actor) => players[actor].Creature.GetPowerAmount<PoisonPower>();
+        public int StartTurnHp(int actor)
+        {
+            var body=players[actor].Creature;
+            var power=body.GetPower<PoisonPower>();
+            if(power!=null)
+            {
+                tickingPoison=true;
+                try { Within(actor,()=>power.AfterSideTurnStart(body.Side,new[]{body},combat)); }
+                finally { tickingPoison=false; }
+            }
+            return body.CurrentHp;
+        }
+        private static bool PoisonDamage(Creature target, decimal amount, ValueProp props,
+            ref Task<IEnumerable<DamageResult>> __result)
+        {
+            if(current?.tickingPoison!=true || current.Body!=target) return true;
+            decimal blocked=target.DamageBlockInternal(amount,props,false);
+            target.LoseHpInternal(amount-blocked,false);
+            __result=Task.FromResult<IEnumerable<DamageResult>>(Array.Empty<DamageResult>());
+            return false;
+        }
+        private static bool Decrease(PowerModel power,ref Task __result)
+        {
+            if(current?.tickingPoison!=true || power.Owner!=current.Body || power is not PoisonPower) return true;
+            power.SetAmount(power.Amount-1,true);
+            if(power.Amount==0) current.Body.RemovePowerInternal(power);
+            __result=Task.CompletedTask;
+            return false;
+        }
+        private static bool WaitDuringTick(ref Task __result)
+        {
+            if(current?.tickingPoison!=true) return true;
+            __result=Task.CompletedTask;
+            return false;
+        }
+
         private static bool ApplyPower(PowerModel power, Creature target, decimal amount, ref Task __result)
         {
-            if (current == null || current.Body != target) return true;
-            if (power is not StrengthPower) throw new InvalidOperationException("Unsupported duel power.");
-            var existing = target.GetPower<StrengthPower>();
+            if (current == null || (current.Body != target && current.players[1-current.seat].Creature != target)) return true;
+            if (power is not StrengthPower && power is not PoisonPower) throw new InvalidOperationException("Unsupported duel power.");
+            var existing = target.Powers.FirstOrDefault(p=>p.GetType()==power.GetType());
             if (existing == null) power.ApplyInternal(target, amount, true);
             else existing.SetAmount(existing.Amount + (int)amount, true);
             __result = Task.CompletedTask;
@@ -211,13 +268,36 @@ namespace SpireVersus.Integration
             InvokeCard(actor, card, target, queue);
         }
 
+        public int Upgrade(int actor,int index) => players[actor].Deck.Cards[index].CurrentUpgradeLevel;
+        public int Count(int actor) => players[actor].Deck.Cards.Count;
+        public int MaxHp(int actor) => players[actor].Creature.MaxHp;
+        public int EnergyCost(int actor, int index) => players[actor].Deck.Cards[index].EnergyCost.Canonical;
+        public int StarCost(int actor, int index) => Math.Max(0, players[actor].Deck.Cards[index].CanonicalStarCost);
+        public DuelCard Kind(int actor, int index)
+        {
+            var card = players[actor].Deck.Cards[index];
+            if (card.Enchantment != null || card.Affliction != null) return DuelCard.Empty;
+            return card switch {
+                StrikeIronclad => DuelCard.Strike, DefendIronclad => DuelCard.Defend,
+                StrikeSilent => DuelCard.StrikeSilent,
+                DefendSilent => DuelCard.DefendSilent,
+                StrikeDefect => DuelCard.StrikeDefect,
+                DefendDefect => DuelCard.DefendDefect,
+                StrikeRegent => DuelCard.StrikeRegent,
+                DefendRegent => DuelCard.DefendRegent,
+                StrikeNecrobinder => DuelCard.StrikeNecrobinder,
+                DefendNecrobinder => DuelCard.DefendNecrobinder,
+                StrikeFool => DuelCard.StrikeFool,
+                DefendFool => DuelCard.DefendFool,
+                PoisonedStab => DuelCard.PoisonedStab, TwinStrike => DuelCard.TwinStrike, Venerate => DuelCard.Venerate,
+                CloakOfStars => DuelCard.CloakOfStars, _ => DuelCard.Empty };
+        }
+
         public void PlayCheckpointCard(int actor, int deckIndex, int target, Action<int> queue)
         {
             if (!checkpoint) throw new InvalidOperationException();
             var card = players[actor].Deck.Cards[deckIndex];
-            if (card.Enchantment != null || card.Affliction != null ||
-                !(card is StrikeIronclad || card is DefendIronclad || card is TwinStrike ||
-                  card is CloakOfStars || card is Venerate)) throw new NotSupportedException(card.Id.ToString());
+            if (Kind(actor,deckIndex) == DuelCard.Empty) throw new NotSupportedException(card.Id.ToString());
             if (target != (card.TargetType == TargetType.AnyEnemy ? 1-actor : actor) ||
                 Math.Max(0, card.CanonicalStarCost) > Stars(actor)) throw new InvalidOperationException();
             InvokeCard(actor, card, target, queue);
@@ -242,4 +322,7 @@ namespace SpireVersus.Integration
         }
     }
 }
+
+
+
 

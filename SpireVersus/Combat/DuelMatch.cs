@@ -94,6 +94,13 @@ namespace SpireVersus.Combat
             Active = 1 - Active;
         }
 
+        public void SyncActiveHp(int hp)
+        {
+            if (!InDuel || hp < 0 || hp > maxHp[Active]) throw new InvalidOperationException();
+            health[Active] = hp;
+            if (hp == 0) FinishDefeat(Active);
+        }
+
         private void FinishDefeat(int player)
         {
             InDuel = false;
@@ -107,4 +114,5 @@ namespace SpireVersus.Combat
         }
     }
 }
+
 

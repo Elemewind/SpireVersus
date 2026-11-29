@@ -6,7 +6,7 @@ You are the lead developer of Spire Versus, an unofficial competitive multiplaye
 
 - Target game version: v0.114.0
 - Initial multiplayer support: 1v1
-- Expanded support: 3–4 players and 2v2
+- Release scope: 1v1 only. Team and larger lobbies are deferred.
 - Design philosophy: Vanilla-first, modular, lightweight, stable.
 - Visual direction: Indistinguishable from official STS2 UI wherever possible.
 
@@ -39,7 +39,6 @@ Implement the following modes using shared underlying systems.
 
 - Standard Race: Independent vanilla runs.
 - Blitz Race: Independent runs using native Blitz.
-- Boss Rush Race: Sequential boss encounters with progression rewards.
 
 Players compete to finish first or outlast opponents, depending on lobby settings. Support shared seeds, progress tracking and spectating.
 
@@ -58,21 +57,9 @@ Extend the existing vanilla Blitz mode with the same competitive checkpoint and 
 
 Do not recreate Blitz from scratch. Preserve its original mechanics, progression, rewards and identity.
 
-### Direct Duel
+### Progressive Duel
 
-- Quick Duel: Predefined or starter decks.
-- Draft Duel: Draft cards and relics before combat.
-- Constructed Duel: Custom deck preparation.
-- Progressive Duel: Card and relic rewards between battles.
-- Mirror Duel: Identical starting builds.
-- Chaos Duel: Randomized starting builds and modifiers.
-
-### Team PvP
-
-Support 2v2 battles, team interactions, cooperative cards and optional shared team lives.
-
-No tournament mode.
-
+After character selection, prepare a drafted, constructed or randomized build. Fight, select rewards and upgrades, restore surviving players to full HP, then repeat until elimination. Drafted preparation offers cards and relics. Constructed preparation allows manual deckbuilding. Quick Duel is the internal regression foundation. These five 1v1 modes constitute the public release scope.
 ## 4. Core PvP combat
 
 All direct PvP modes must share one reusable combat engine.
@@ -106,7 +93,7 @@ Requirements:
 - Retain vanilla card behavior wherever possible.
 - Introduce PvP-specific adjustments only when necessary.
 
-Investigate delayed damage carefully rather than simply postponing every vanilla damage event indiscriminately.
+Queue direct attack damage only. Apply buffs, debuffs, Poison and other statuses immediately. Preserve native trigger timing, durations, icons and tooltips. Keep individual hit instances and handle effects that depend on actual HP loss at resolution.
 
 ## 5. Lives and elimination
 
@@ -122,7 +109,7 @@ Default starting lives: 3.
 - Restore pre-duel run HP after regular checkpoint duels.
 - PvE defeat rules are configurable.
 - If PvE defeats consume lives, retry the encounter without duplicating rewards.
-- Immediately conclude the match when only one eligible player or team remains.
+- Immediately conclude the match when only one eligible player remains.
 
 Lives must work across applicable modes rather than being hardcoded to Blitz.
 
@@ -168,7 +155,6 @@ Implement applicable settings for:
 - PvP balancing
 - Card and relic restrictions
 - Rematches
-- Shared team lives
 - Custom gameplay modifiers
 
 Only display settings relevant to the selected mode.
@@ -240,7 +226,7 @@ Prefer modular, maintainable implementations without unnecessary abstraction or 
 
 ## 10. Development roadmap
 
-Complete milestones in dependency order.
+Complete the checkpoint and Progressive Duel loops before broad compatibility and UI polish. Keep reports compact and verify actual gameplay loops before marking milestones complete.
 
 [ ] 00 — Research and architecture verification
 [ ] 01 — Mod foundation and multiplayer integration
@@ -249,9 +235,9 @@ Complete milestones in dependency order.
 [ ] 04 — Cards, powers, relics, potions and character compatibility
 [ ] 05 — Lives, respawning and final showdown
 [ ] 06 — Standard PvP and native Blitz PvP integration
-[ ] 07 — Additional Direct Duel variants
+[ ] 07 — Progressive Duel deck preparation, reward selection and upgrades
 [ ] 08 — Advanced lobby settings, spectating, rematches and native UI
-[ ] 09 — Boss Rush, additional players and Team PvP
+[ ] 09 — Consolidated five-mode gameplay audit
 [ ] 10 — Consolidated validation, optimization and packaging
 [ ] 11 — Final user gameplay and multiplayer testing
 [ ] 12 — Resolve reported bugs and finalize release
@@ -420,3 +406,5 @@ Use my connected GitHub repository as the persistent workspace for Spire Versus.
 - Continue implementation without requiring intermediate manual gameplay testing.
 
 Use Git history and PROJECT.md to preserve context and minimize repeated research and token consumption.
+
+

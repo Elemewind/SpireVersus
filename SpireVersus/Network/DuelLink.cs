@@ -17,14 +17,16 @@ namespace SpireVersus.Network
         public event Action Changed;
         public event Action PeerLeft;
         private bool leaving;
+        private readonly ulong expectedNonce;
 
-        public DuelLink(INetGameService service, ulong peer, ulong nonce, QuickDuel hostGame)
+        public DuelLink(INetGameService service, ulong peer, ulong nonce, QuickDuel hostGame, ulong expectedNonce = 0)
         {
             bool host = service.Type == NetGameType.Host;
             if (nonce == 0 || service.NetId == peer || host != (hostGame != null) ||
                 (!host && service.Type != NetGameType.Client)) throw new ArgumentException();
             this.service = service;
             this.peer = peer;
+            this.expectedNonce = expectedNonce;
             game = hostGame;
             if (host) session = nonce;
             else clientNonce = nonce;
@@ -64,7 +66,7 @@ namespace SpireVersus.Network
             if (game == null) return;
             if (request.Move == DuelMove.Join)
             {
-                if (request.Session != 0 || request.ClientNonce == 0 || Started) return;
+                if (request.Session != 0 || request.ClientNonce == 0 || (expectedNonce != 0 && request.ClientNonce != expectedNonce) || Started) return;
                 clientNonce = request.ClientNonce;
                 Started = true;
                 Publish(-1, DuelCard.Empty);
@@ -87,8 +89,12 @@ namespace SpireVersus.Network
                 Hp = game.Hp(seat), OpponentHp = game.Hp(1-seat), Block = game.Block(seat),
                 OpponentBlock = game.Block(1-seat), Incoming = game.Incoming(seat), Outgoing = game.Incoming(1-seat),
                 Potion = game.HasPotion(seat), Stars = game.Stars(seat), Strength = game.Strength(seat),
-                Energy = game.Energy };
-            for (int i = 0; i < 5; i++) view.Hand |= (uint)game.Card(seat, i) << (i * 4);
+                Poison = game.Poison(seat), OpponentPoison = game.Poison(1-seat), Energy = game.Energy };
+            for (int i = 0; i < 5; i++)
+            {
+                view.Hand |= (ulong)game.Card(seat,i) << (i*8);
+                view.Upgrades |= (uint)Math.Min(15,game.Upgrade(seat,i)) << (i*4);
+            }
             return view;
         }
 
@@ -128,5 +134,7 @@ namespace SpireVersus.Network
         }
     }
 }
+
+
 
 

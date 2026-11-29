@@ -13,6 +13,8 @@ using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Pooling;
+using MegaCrit.Sts2.Core.Nodes.HoverTips;
+using MegaCrit.Sts2.Core.Models.Powers;
 using SpireVersus.Combat;
 using SpireVersus.Network;
 
@@ -32,6 +34,9 @@ namespace SpireVersus.Integration
         private readonly Button[] slots = new Button[5];
         private readonly NCard[] cards = new NCard[5];
         private readonly DuelCard[] shown = new DuelCard[5];
+        private readonly int[] shownUpgrade = new int[5];
+        private readonly TextureRect[] poisons = new TextureRect[2];
+        private readonly Label[] stacks = new Label[2];
         private NCard lastCard;
         private int selected = -1;
         private const string ButtonScene = "res://scenes/ui/abandon_run_yes_button.tscn";
@@ -71,6 +76,23 @@ namespace SpireVersus.Integration
                 Place(holder, 0.19f + i * 0.155f, 0.68f, 190, 265);
                 holder.Pressed += () => Choose(slot);
                 slots[i] = holder;
+            }
+            for (int i=0; i<2; i++)
+            {
+                int owner=i;
+                var model=ModelDb.Power<PoisonPower>();
+                var icon=new TextureRect {Texture=model.Icon,ExpandMode=TextureRect.ExpandModeEnum.IgnoreSize};
+                poisons[i]=icon;
+                root.AddChild(icon);
+                Place(icon,0.73f,0.14f+0.06f*i,32,32);
+                var count=(Label)template.Duplicate(0);
+                stacks[i]=count;
+                icon.AddChild(count);
+                count.Position=new Vector2(30,0);
+                count.MouseFilter=Control.MouseFilterEnum.Ignore;
+                icon.MouseEntered+=()=> NHoverTipSet.CreateAndShow(icon,model.GetDumbHoverTip(
+                    owner==0?link.View.Poison:link.View.OpponentPoison));
+                icon.MouseExited+=()=>NHoverTipSet.Remove(icon);
             }
             intent = NIntent.Create(0);
             root.AddChild(intent);
@@ -123,9 +145,11 @@ namespace SpireVersus.Integration
             }
         }
 
-        private static NCard RenderCard(Control parent, DuelCard id, float scale)
+        private static NCard RenderCard(Control parent, DuelCard id, float scale, int upgrades = 0)
         {
-            var card = NCard.Create(Model(id).ToMutable(), ModelVisibility.Visible);
+            var model = Model(id).ToMutable();
+            for (int i = 0; i < upgrades; i++) { model.UpgradeInternal(true); model.FinalizeUpgradeInternal(); }
+            var card = NCard.Create(model, ModelVisibility.Visible);
             parent.AddChild(card);
             card.Position = parent.Size / 2;
             card.Scale = Vector2.One * scale;
@@ -143,6 +167,12 @@ namespace SpireVersus.Integration
             var v = link.View;
             bool turn = link.Started && v.Winner < 0 && v.Active == link.Seat;
             end.SetEnabled(turn);
+            for (int i=0;i<2;i++)
+            {
+                int amount=i==0?v.Poison:v.OpponentPoison;
+                poisons[i].Visible=amount>0;
+                stacks[i].Text=amount.ToString();
+            }
             potion.Visible = v.Potion;
             potion.SetEnabled(turn && v.Potion);
             intent.Visible = link.Started && v.Winner < 0 && v.Incoming > 0;
@@ -153,16 +183,17 @@ namespace SpireVersus.Integration
                 intent.UpdateIntent(display, Array.Empty<Creature>(), previewOwner);
             }
             status.Text = !link.Started ? "Waiting for opponent to choose Quick Duel" :
-                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent's turn"))}   �   Energy {v.Energy}   Stars {v.Stars}   Strength {v.Strength}\n" +
+                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent’s turn"))}   ·   Energy {v.Energy}   Stars {v.Stars}   Strength {v.Strength}\n" +
                 $"You   {v.Hp} HP   {v.Block} Block   {v.Incoming} incoming\nOpponent   {v.OpponentHp} HP   {v.OpponentBlock} Block   {v.Outgoing} incoming";
             for (int i = 0; i < slots.Length; i++)
             {
                 DuelCard id = link.Started ? v.Card(i) : DuelCard.Empty;
                 slots[i].Disabled = !turn || id == DuelCard.Empty ||
                     v.Energy < Model(id).EnergyCost.Canonical || v.Stars < Model(id).CanonicalStarCost;
-                if (id == shown[i]) continue;
+                if (id == shown[i] && v.Upgrade(i) == shownUpgrade[i]) continue;
+                shownUpgrade[i] = v.Upgrade(i);
                 if (cards[i] != null) NodePool.Free(cards[i]);
-                cards[i] = id == DuelCard.Empty ? null : RenderCard(slots[i], id, 0.65f);
+                cards[i] = id == DuelCard.Empty ? null : RenderCard(slots[i], id, 0.65f,shownUpgrade[i]);
                 shown[i] = id;
             }
             if (lastCard != null) { NodePool.Free(lastCard); lastCard = null; }
@@ -185,6 +216,8 @@ namespace SpireVersus.Integration
         }
     }
 }
+
+
 
 
 

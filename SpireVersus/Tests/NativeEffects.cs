@@ -1,3 +1,9 @@
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading.Tasks;
+using SpireVersus.Network;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Models.Potions;
@@ -13,6 +19,34 @@ using SpireVersus.Combat;
 using System;
 using System.Linq;
 using HarmonyLib;
+public class LocalWire : DispatchProxy
+{
+    public ulong Id;
+    public LocalWire Peer;
+    public readonly Queue<Action> Mail=new();
+    private readonly Dictionary<Type,Delegate> handlers=new();
+    protected override object Invoke(MethodInfo method, object[] args)
+    {
+        switch(method.Name)
+        {
+            case "get_Type": return Id==11?NetGameType.Host:NetGameType.Client;
+            case "get_NetId": return Id;
+            case "get_IsConnected": return true;
+            case "RegisterMessageHandler": handlers.Add(method.GetGenericArguments()[0],(Delegate)args[0]); return null;
+            case "UnregisterMessageHandler": handlers.Remove(method.GetGenericArguments()[0]); return null;
+            case "SendMessage":
+                var msg=(INetMessage)args[0];
+                var writer=new PacketWriter();
+                msg.Serialize(writer);
+                var reader=new PacketReader();reader.Reset(writer.Buffer);
+                var copy=(INetMessage)Activator.CreateInstance(msg.GetType());copy.Deserialize(reader);
+                Peer.Mail.Enqueue(()=>{if(Peer.handlers.TryGetValue(copy.GetType(),out var handler))handler.DynamicInvoke(copy,Id);});
+                return null;
+            default: throw new NotSupportedException(method.Name);
+        }
+    }
+    public void Pump(){while(Mail.TryDequeue(out var job))job();}
+}
 class Harness {
  public static bool SkipLog() => false;
  public static int Main() {
@@ -76,10 +110,68 @@ class Harness {
    if(!engine.Apply(0,0,DuelMove.EndTurn,0,0) || engine.Active!=1 || !engine.HasPotion(1)) return 1;
    if(!engine.Apply(1,1,DuelMove.Potion,0,1) || engine.HasPotion(1) ||
       engine.Apply(1,2,DuelMove.Potion,0,1)) return 1;
-   return hooks.Length==16 ? 0 : 1;
+   var shortDeck=new QuickDuel(new Random(9),0,1,1,0,1,1,cp,(ICheckpointDeck)cp);
+   if(shortDeck.Hp(0)!=40 || shortDeck.Card(0,1)!=DuelCard.Empty || shortDeck.Upgrade(0,0)!=1 ||
+      !shortDeck.Apply(0,0,DuelMove.Play,0,1) || shortDeck.Incoming(1)!=10) return 1;
+   int before=client.Creature.CurrentHp, direct=0;
+   fx.PlayCard(0,DuelCard.PoisonedStab,1,n=>direct+=n);
+   int stacks=fx.Poison(1);
+   if(direct<=0||stacks<=0||client.Creature.CurrentHp!=before) return 1;
+   int after=fx.StartTurnHp(1);
+   if(after!=before-stacks || fx.Poison(1)!=stacks-1) return 1;
+   Console.WriteLine("Poison applied on play; native turn-start damage and duration decrement resolved immediately.");
+   var prep=Create(ModelDb.Character<Ironclad>(),44);
+   MegaCrit.Sts2.Core.Runs.RunState.CreateForNewRun(new[]{prep},Array.Empty<ActModel>(),Array.Empty<ModifierModel>(),
+      MegaCrit.Sts2.Core.Runs.GameMode.Standard,false,0,"progressive-check");
+   var chosen=ModelDb.Card<PoisonedStab>().ToMutable(); chosen.Owner=prep;
+   prep.Deck.AddInternal(chosen,0,true);
+   prep.AddRelicInternal(ModelDb.Relic<Anchor>().ToMutable(),0,true);
+   var beforeReward=CheckpointPlayer.Capture(prep);
+   chosen.UpgradeInternal(true);chosen.FinalizeUpgradeInternal();
+   var afterReward=CheckpointPlayer.Capture(prep);
+   if(beforeReward.Restore(44).Deck.Cards[0].CurrentUpgradeLevel!=0 ||
+      afterReward.Restore(44).Deck.Cards[0].CurrentUpgradeLevel!=1) return 1;
+   Console.WriteLine("Progressive build and reward snapshots preserve chosen cards, upgrades and relics.");
+   var netA=DispatchProxy.Create<INetGameService,LocalWire>();
+   var netB=DispatchProxy.Create<INetGameService,LocalWire>();
+   var a=(LocalWire)(object)netA; var b=(LocalWire)(object)netB;
+   a.Peer=b;b.Peer=a;a.Id=11;b.Id=22;
+   var sessionType=typeof(QuickDuel).Assembly.GetType("SpireVersus.Integration.CheckpointSession");
+   using var left=(IDisposable)Activator.CreateInstance(sessionType,new object[]{netA,22ul,88ul,null,null,false});
+   using var right=(IDisposable)Activator.CreateInstance(sessionType,new object[]{netB,11ul,88ul,null,null,false});
+   var arrive=sessionType.GetMethod("Arrive",new[]{typeof(Player),typeof(int),typeof(bool)});
+   var tick=sessionType.GetMethod("Tick");var field=AccessTools.Field(sessionType,"fight");
+   for(int act=0;act<2;act++){
+       bool final=act==1;
+       var waitA=(Task<bool>)arrive.Invoke(left,new object[]{original,act,final});
+       b.Pump();
+       if(waitA.IsCompleted)throw new Exception("Advanced before opponent");
+       var waitB=(Task<bool>)arrive.Invoke(right,new object[]{original,act,final});
+       for(int turn=0;turn<400 && (!waitA.IsCompleted||!waitB.IsCompleted);turn++){
+           a.Pump();b.Pump();
+           var one=(DuelLink)field.GetValue(left); var two=(DuelLink)field.GetValue(right);
+           if(one?.Started==true && two?.Started==true && one.View.Winner<0){
+               var active=one.View.Active==0?one:two;
+               if(active.Seat==0 && active.View.Card(0)!=DuelCard.Empty)active.Submit(DuelMove.Play,0,1);
+               a.Pump();b.Pump();
+               active.Submit(DuelMove.EndTurn,0,0);
+           }
+           a.Pump();b.Pump();tick.Invoke(left,new object[]{1.1});tick.Invoke(right,new object[]{1.1});
+       }
+       if(!waitA.IsCompletedSuccessfully||!waitB.IsCompletedSuccessfully||waitA.Result==final||waitB.Result==final)
+           throw new Exception("Checkpoint did not settle on both peers");
+   }
+   if(original.Creature.CurrentHp!=17)throw new Exception("Run HP changed");
+   Console.WriteLine("Two checkpoint sessions resumed after a regular duel and ended after the final rematches.");
+   return hooks.Length==20 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }
+
+
+
+
+
 
 
 

@@ -13,6 +13,9 @@ namespace SpireVersus.Integration
         private readonly byte[] saved;
         private CheckpointPlayer(byte[] saved) { this.saved = saved; }
 
+        internal byte[] Export() => (byte[])saved.Clone();
+        internal static CheckpointPlayer Import(byte[] data) => new CheckpointPlayer((byte[])data.Clone());
+
         public static CheckpointPlayer Capture(Player player)
         {
             if (player == null) throw new ArgumentNullException(nameof(player));
@@ -32,5 +35,6 @@ namespace SpireVersus.Integration
         }
     }
 }
+
 
 
