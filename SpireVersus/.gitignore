@@ -1,0 +1,8 @@
+bin/
+obj/
+artifacts/
+*.dll
+*.pck
+*.pdb
+*.user
+.env
