@@ -13,6 +13,7 @@ namespace SpireVersus.Combat
         private readonly List<(DuelCard card, int index)> draw = new List<(DuelCard card, int index)>();
         private readonly List<(DuelCard card, int index)> discard = new List<(DuelCard card, int index)>();
         private readonly Random random;
+        private readonly Action<int,DuelPile> move;
         public readonly int[] Indices = new int[5];
         public readonly DuelCard[] Hand = new DuelCard[5];
 
@@ -21,10 +22,11 @@ namespace SpireVersus.Combat
             this.random = random;
             if (roster != null)
             {
+                if (effects is IDuelPileOwner owner) move = (index,pile) => owner.MoveCard(seat,index,pile);
                 for (int i = 0; i < roster.Count(seat); i++)
                 {
                     var id = roster.Kind(seat, i);
-                    if (id != DuelCard.Empty) discard.Add((id, i));
+                    if (id != DuelCard.Empty) Recycle(id,i);
                 }
                 if (discard.Count == 0) throw new InvalidOperationException("No compatible checkpoint cards.");
                 return;
@@ -56,11 +58,13 @@ namespace SpireVersus.Combat
                         int k = random.Next(j + 1);
                         (draw[j], draw[k]) = (draw[k], draw[j]);
                     }
+                    foreach (var entry in draw) move?.Invoke(entry.index,DuelPile.Draw);
                 }
                 int last = draw.Count - 1;
                 if (last < 0) break;
                 (Hand[i], Indices[i]) = draw[last];
                 draw.RemoveAt(last);
+                move?.Invoke(Indices[i],DuelPile.Hand);
                 received?.Invoke(Hand[i], Indices[i]);
                 drawn++;
             }
@@ -84,14 +88,23 @@ namespace SpireVersus.Combat
                     if (Hand[slot] != DuelCard.Empty && Indices[slot] == index) { Discard(slot); break; }
         }
 
-        public void Recycle(DuelCard card, int index) => discard.Add((card,index));
+        public void Recycle(DuelCard card, int index)
+        {
+            move?.Invoke(index,DuelPile.Discard);
+            discard.Add((card,index));
+        }
 
         public void Discard(int slot, bool recycle = true)
         {
-            if (recycle && Hand[slot] != DuelCard.Empty) discard.Add((Hand[slot], Indices[slot]));
+            if (Hand[slot] == DuelCard.Empty) return;
+            if (recycle) Recycle(Hand[slot],Indices[slot]);
+            else move?.Invoke(Indices[slot],DuelPile.Play);
             Hand[slot] = DuelCard.Empty;
         }
     }
+
+    public enum DuelPile { Draw, Hand, Play, Discard }
+    public interface IDuelPileOwner { void MoveCard(int actor,int index,DuelPile pile); }
 
     public interface IDuelDrawEffects
     {

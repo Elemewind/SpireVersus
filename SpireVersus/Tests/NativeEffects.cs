@@ -137,8 +137,16 @@ class Harness {
    // Run a second checkpoint against Block acquired after the attack was queued.
    var blockedFx=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
    var blockedDuel=new QuickDuel(new Random(9),0,1,1,0,1,1,blockedFx,(ICheckpointDeck)blockedFx);
+   var combatCopies=(CardModel[][])AccessTools.Field(type,"instances").GetValue(blockedFx);
+   var combatCopy=combatCopies[0][0];
+   if (combatCopy.Pile?.Type!=MegaCrit.Sts2.Core.Entities.Cards.PileType.Hand ||
+       combatCopy.DeckVersion==null || combatCopy==combatCopy.DeckVersion ||
+       combatCopy.DeckVersion.Pile?.Type!=MegaCrit.Sts2.Core.Entities.Cards.PileType.Deck)
+       throw new Exception("Checkpoint hand must contain a distinct native combat instance");
    if (!blockedDuel.Apply(0,0,DuelMove.Play,0,1) || !blockedDuel.Apply(0,1,DuelMove.EndTurn,0,0))
        throw new Exception("Failed to queue checkpoint attack");
+   if (combatCopy.Pile?.Type!=MegaCrit.Sts2.Core.Entities.Cards.PileType.Discard)
+       throw new Exception("Resolved card did not reach native discard");
    blockedFx.GainBlock(1,4);
    if (!blockedDuel.Apply(1,2,DuelMove.EndTurn,0,0) || blockedDuel.Hp(1)!=34 ||
        blockedDuel.Block(1)!=0 || blockedDuel.Incoming(1)!=0)

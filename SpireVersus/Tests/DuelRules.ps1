@@ -113,3 +113,4 @@ if ($deck.Hand[3] -ne 0 -or $deck.Hand[1] -ne 0 -or $deck.Hand[2] -eq 0) { throw
 if ($deck.DrawCards(2) -ne 2) { throw 'Discard and draw failed' }
 'Passed atomic identity-based hand discard and redraw.'
 [SettlementFixture]::Verify()
+[PileFixture]::Verify()
