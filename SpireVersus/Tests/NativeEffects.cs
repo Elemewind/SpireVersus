@@ -290,7 +290,7 @@ class Harness {
    }
    if (!attempted || probeCard.Pile?.Type==MegaCrit.Sts2.Core.Entities.Cards.PileType.Hand)
        throw new Exception("Detached wrapper did not complete a card play");
-   return hooks.Length==28 ? 0 : 1;
+   return hooks.Length==29 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }

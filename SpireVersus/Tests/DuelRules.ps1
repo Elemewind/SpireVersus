@@ -123,3 +123,12 @@ if (!$g.Apply(0,0,'Play',0,0)) { throw 'Expected pending play' }
 try { $null=$g.Apply(0,1,'Choose',1,0); throw 'Expected fixture failure' } catch [Management.Automation.MethodInvocationException] {}
 if (!$fx.Cancelled -or $g.ChoiceMask(0) -ne 0 -or $g.Apply(0,1,'EndTurn',0,0)) { throw 'Faulted game accepted input' }
 'Passed checkpoint scope isolation, cancellation and faulted-play cleanup.'
+
+$deck = [Activator]::CreateInstance($deckType, @([Random]::new(37), $null, 0, $null))
+if ($deck.AddGenerated('Strike',100,'Hand',$true) -ne 'Hand' -or $deck.Indices[0] -ne 100) { throw 'Generated identity' }
+$deck.DrawHand()
+if ($deck.AddGenerated('Strike',101,'Hand',$true) -ne 'Discard') { throw 'Hand overflow' }
+$deck.Discard(2,$false)
+$null=$deck.AddGenerated('Strike',102,'Draw',$true)
+if ($deck.DrawCards(1) -ne 1 -or $deck.Indices[2] -ne 102) { throw 'Generated top draw identity' }
+'Passed generated instance identity, hand capacity and top-of-draw placement.'

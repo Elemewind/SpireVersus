@@ -88,6 +88,28 @@ namespace SpireVersus.Combat
                     if (Hand[slot] != DuelCard.Empty && Indices[slot] == index) { Discard(slot); break; }
         }
 
+        public DuelPile AddGenerated(DuelCard card,int index,DuelPile destination,bool top)
+        {
+            if (index < 0 || card == DuelCard.Empty) throw new ArgumentException("Invalid generated instance.");
+            if (destination == DuelPile.Hand)
+            {
+                int slot = Array.IndexOf(Hand,DuelCard.Empty);
+                if (slot >= 0)
+                {
+                    move?.Invoke(index,DuelPile.Hand);
+                    Hand[slot] = card;
+                    Indices[slot] = index;
+                    return DuelPile.Hand;
+                }
+                destination = DuelPile.Discard;
+            }
+            var pile = destination == DuelPile.Draw ? draw : destination == DuelPile.Discard ? discard :
+                throw new ArgumentOutOfRangeException(nameof(destination));
+            move?.Invoke(index,destination);
+            pile.Insert(top ? pile.Count : 0,(card,index));
+            return destination;
+        }
+
         public void Recycle(DuelCard card, int index)
         {
             move?.Invoke(index,DuelPile.Discard);
@@ -104,6 +126,7 @@ namespace SpireVersus.Combat
     }
 
     public enum DuelPile { Draw, Hand, Play, Discard }
+    public interface IDuelGeneration { void BindGeneration(Func<int,DuelCard,int,DuelPile,bool,DuelPile> add); }
     public interface IDuelPileOwner { void MoveCard(int actor,int index,DuelPile pile); }
 
     public interface IDuelDrawEffects
@@ -254,6 +277,8 @@ namespace SpireVersus.Combat
                 });
             if (effects is IDuelDrawEffects drawing)
                 drawing.BindDraw((actor,count,received) => decks[actor].DrawCards(count,received));
+            if (effects is IDuelGeneration generation)
+                generation.BindGeneration((actor,card,index,pile,top) => decks[actor].AddGenerated(card,index,pile,top));
             if (effects is IDuelDiscardEffects discarding)
                 discarding.BindDiscard((actor,indices) => decks[actor].DiscardInstances(indices));
             if (effects is IDuelChoiceEffects selecting)

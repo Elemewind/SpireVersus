@@ -28,7 +28,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects, IDuelAttackSettlement, IDuelPileOwner
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects, IDuelAttackSettlement, IDuelPileOwner, IDuelGeneration
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly CombatManager checkpointManager;
@@ -64,6 +64,45 @@ namespace SpireVersus.Integration
             var pile = CardPile.Get(destination,card.Owner);
             pile.AddInternal(card,pile.Cards.Count,true);
         }
+        private Func<int,DuelCard,int,DuelPile,bool,DuelPile> addGenerated;
+        public void BindGeneration(Func<int,DuelCard,int,DuelPile,bool,DuelPile> add) => addGenerated = add;
+
+        private static bool Generate(IEnumerable<CardModel> cards, PileType newPileType, Player creator,
+            CardPilePosition position, ref Task<IReadOnlyList<CardPileAddResult>> __result)
+        {
+            var d = current;
+            if (d == null) return true;
+            int actor = d.seat;
+            if (!d.checkpoint || creator != d.players[actor] || d.addGenerated == null ||
+                position == CardPilePosition.Random)
+                throw new NotSupportedException("Unsupported duel generation context or position.");
+            var destination = newPileType switch { PileType.Hand => DuelPile.Hand, PileType.Draw => DuelPile.Draw,
+                PileType.Discard => DuelPile.Discard, _ => throw new NotSupportedException(newPileType.ToString()) };
+            var batch = cards.ToArray();
+            var known = new HashSet<CardModel>(d.instances[actor],ReferenceEqualityComparer.Instance);
+            foreach (var card in batch)
+                if (card == null || card.Owner != creator || card.Pile != null || !known.Add(card) ||
+                    card.Enchantment != null || card.Affliction != null || !modelsByType.Value.ContainsKey(card.GetType()))
+                    throw new NotSupportedException($"Unsupported generated instance: {card?.Id}");
+            async Task<IReadOnlyList<CardPileAddResult>> Insert()
+            {
+                var results = new List<CardPileAddResult>();
+                foreach (var card in batch)
+                {
+                    if (!d.combat.ContainsCard(card)) d.combat.AddCard(card,creator);
+                    int index = d.instances[actor].Length;
+                    Array.Resize(ref d.instances[actor],index+1);
+                    d.instances[actor][index] = card;
+                    d.addGenerated(actor,modelsByType.Value[card.GetType()],index,destination,position!=CardPilePosition.Bottom);
+                    results.Add(new CardPileAddResult { success=true,cardAdded=card,targetPile=card.Pile.Type });
+                    await Hook.AfterCardGeneratedForCombat(d.combat,card,creator);
+                }
+                return results;
+            }
+            __result = Insert();
+            return false;
+        }
+
         private readonly BlockPotion[] potions = new BlockPotion[2];
         private readonly bool checkpoint;
         private readonly bool[] opened = new bool[2];
@@ -164,6 +203,7 @@ namespace SpireVersus.Integration
             }
             Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
             Patch(typeof(CombatManager),"get_Instance",m => true,nameof(ResolveManager));
+            Patch(typeof(CardPileCmd),"AddGeneratedCardsToCombat",m => true,nameof(Generate));
             Patch(typeof(CardCmd), "DiscardAndDraw", m => m.GetParameters().Length == 3, nameof(DiscardAndDraw));
             Patch(typeof(CardSelectCmd), "FromHand", m => m.GetParameters().Length == 5, nameof(FromHand));
             Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
