@@ -32,9 +32,11 @@ for($i=0;$i -lt $b.Length;){$k=[int]$b[$i++];if($k -eq 254){$k=65024 + [int]$b[$
 '^(InlineMethod|InlineField|InlineTok|InlineType)$' {$token=[BitConverter]::ToInt32($b,$i);if ($op.OperandType -eq 'InlineMethod') {
 $name=NameOf ([Reflection.Metadata.Ecma335.MetadataTokens]::EntityHandle($token))
 $group=switch -Regex ($name) {
+'CardPileCmd\.Draw' {'draw';break}
+'CardPileCmd\.(Add|Move|Remove)' {'pile movement';break}
 'CardPile|CardCmd\.(Draw|Discard|Exhaust)' {'piles';break}
 'CardSelect|ChoiceContext' {'choices';break}
-'DamageResult|AttackCommand.get_Results' {'hit results';break}
+'DamageResult|AttackCommand.get_Results|AttackCommand.get_DamageResults' {'hit results';break}
 'Summon|OrbCmd|OstyCmd' {'companions';break}
 'PowerCmd' {'powers';break}
 default {$null}

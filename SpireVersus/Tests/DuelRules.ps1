@@ -49,3 +49,11 @@ if (@($deck.Hand | Where-Object { $_ -ne [SpireVersus.Combat.DuelCard]::Empty })
     throw 'Cards removed from combat returned to the draw pool.'
 }
 'Passed played-card removal across reshuffles.'
+
+$deck = [Activator]::CreateInstance($deckType, @([Random]::new(23), $null, 0, $null))
+if ($deck.DrawCards(2) -ne 2) { throw 'Partial draw count' }
+$first = $deck.Hand[0]
+$deck.Discard(1, $false)
+if ($deck.DrawCards(2) -ne 2 -or $deck.Hand[0] -ne $first -or $deck.Hand[1] -eq 0) { throw 'Partial hand overwritten or skipped' }
+if ($deck.DrawCards(0) -ne 0 -or $deck.DrawCards(8) -ne 2 -or $deck.DrawCards(1) -ne 0) { throw 'Draw cap' }
+'Passed partial draws, occupied slot preservation and hand capacity.'

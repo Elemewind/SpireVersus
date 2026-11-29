@@ -36,10 +36,14 @@ namespace SpireVersus.Combat
             }
         }
 
-        public void DrawHand()
+        public void DrawHand() => DrawCards(Hand.Length);
+
+        public int DrawCards(int count)
         {
-            for (int i = 0; i < Hand.Length; i++)
+            int drawn = 0;
+            for (int i = 0; i < Hand.Length && drawn < count; i++)
             {
+                if (Hand[i] != DuelCard.Empty) continue;
                 if (draw.Count == 0)
                 {
                     draw.AddRange(discard);
@@ -54,7 +58,9 @@ namespace SpireVersus.Combat
                 if (last < 0) break;
                 (Hand[i], Indices[i]) = draw[last];
                 draw.RemoveAt(last);
+                drawn++;
             }
+            return drawn;
         }
 
         public void Discard(int slot, bool recycle = true)
