@@ -307,6 +307,23 @@ namespace SpireVersus.Integration
         public void BindSettlement(Action<int,int,Func<int>> enqueue) => enqueueAttack = enqueue;
         private static readonly MethodInfo AddResults = AccessTools.Method(typeof(AttackCommand),"AddResultsInternal");
 
+        private static readonly MethodInfo ComputeResults = AccessTools.Method(typeof(CreatureCmd),"GetDamageResults");
+        private static readonly MethodInfo ApplyResults = AccessTools.Method(typeof(CreatureCmd),"ApplyDamageResults");
+
+        private int SettleAttack(int actor, AttackCommand command, Creature target, CardModel card, int amount)
+        {
+            Within(actor, async () =>
+            {
+                // v0.114 computes redirects and HP-loss modifiers using dry runs, then commits once.
+                var results = (DamageResults)ComputeResults.Invoke(null,new object[] {
+                    combat.RunState,combat,target,(decimal)amount,command.DamageProps,
+                    command.Attacker,card,command.CardPlay });
+                await (Task)ApplyResults.Invoke(null,new object[]{combat.RunState,combat,results});
+                AddResults.Invoke(command,new object[]{results.AllResults()});
+            });
+            return target.CurrentHp;
+        }
+
         private static bool Attack(AttackCommand __instance, decimal ____damagePerHit, int ____hitCount,
             Creature ____singleTarget, ref Task<AttackCommand> __result)
         {
@@ -321,24 +338,12 @@ namespace SpireVersus.Integration
             var modified = Hook.ModifyDamage(d.combat.RunState, d.combat, opponent, d.Body, ____damagePerHit,
                 __instance.DamageProps, card, __instance.CardPlay, ModifyDamageHookType.All, CardPreviewMode.None, out _);
             int amount = Math.Max(0, (int)modified);
+            int actor = d.seat;
             for (int i = 0; i < ____hitCount; i++)
             {
-                if (d.enqueueAttack == null || !ReferenceEquals(SynchronizationContext.Current,d.playContext) || d.playContext == null) d.damage(amount);
-                else d.enqueueAttack(d.seat,amount,() =>
-                {
-                    int priorBlock = opponent.Block;
-                    var props = __instance.DamageProps;
-                    int blocked = (int)opponent.DamageBlockInternal(amount,props,false);
-                    var loss = opponent.LoseHpInternal(amount-blocked,false);
-                    var result = new DamageResult(opponent,props) {
-                        OriginalTarget=opponent, IntendedHpLoss=amount-blocked, BlockedDamage=blocked,
-                        UnblockedDamage=loss.hpLost, OverkillDamage=loss.overkillAmount,
-                        WasBlockBroken=priorBlock>0 && opponent.Block==0,
-                        WasFullyBlocked=amount>0 && blocked==amount, WasTargetKilled=loss.killed
-                    };
-                    AddResults.Invoke(__instance,new object[]{new[]{result}});
-                    return opponent.CurrentHp;
-                });
+                if (d.enqueueAttack == null || d.playContext == null ||
+                    !ReferenceEquals(SynchronizationContext.Current,d.playContext)) d.damage(amount);
+                else d.enqueueAttack(actor,amount,() => d.SettleAttack(actor,__instance,opponent,card,amount));
             }
             __result = Task.FromResult(__instance);
             return false;
