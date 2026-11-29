@@ -86,6 +86,7 @@ namespace SpireVersus.Network
                 Active = game.Active, Winner = game.Winner, Actor = actor, Played = played,
                 Hp = game.Hp(seat), OpponentHp = game.Hp(1-seat), Block = game.Block(seat),
                 OpponentBlock = game.Block(1-seat), Incoming = game.Incoming(seat), Outgoing = game.Incoming(1-seat),
+                Potion = game.HasPotion(seat), Stars = game.Stars(seat), Strength = game.Strength(seat),
                 Energy = game.Energy };
             for (int i = 0; i < 5; i++) view.Hand |= (uint)game.Card(seat, i) << (i * 4);
             return view;
@@ -127,4 +128,5 @@ namespace SpireVersus.Network
         }
     }
 }
+
 

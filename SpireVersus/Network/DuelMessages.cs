@@ -32,6 +32,8 @@ namespace SpireVersus.Network
         public ulong Session, ClientNonce;
         public uint Sequence;
         public int Active, Winner, Hp, OpponentHp, Block, OpponentBlock, Incoming, Outgoing, Energy;
+        public bool Potion;
+        public int Stars, Strength;
         public DuelCard Played;
         public int Actor;
         // Five four-bit identifiers, only for the recipient's hand.
@@ -46,6 +48,7 @@ namespace SpireVersus.Network
             w.WriteULong(Session); w.WriteULong(ClientNonce); w.WriteUInt(Sequence); w.WriteInt(Active); w.WriteInt(Winner);
             w.WriteInt(Hp); w.WriteInt(OpponentHp); w.WriteInt(Block); w.WriteInt(OpponentBlock);
             w.WriteInt(Incoming); w.WriteInt(Outgoing); w.WriteInt(Energy);
+            w.WriteBool(Potion); w.WriteInt(Stars); w.WriteInt(Strength);
             w.WriteByte((byte)Played); w.WriteInt(Actor); w.WriteUInt(Hand);
         }
         public void Deserialize(PacketReader r)
@@ -53,8 +56,10 @@ namespace SpireVersus.Network
             Session = r.ReadULong(); ClientNonce = r.ReadULong(); Sequence = r.ReadUInt(); Active = r.ReadInt(); Winner = r.ReadInt();
             Hp = r.ReadInt(); OpponentHp = r.ReadInt(); Block = r.ReadInt(); OpponentBlock = r.ReadInt();
             Incoming = r.ReadInt(); Outgoing = r.ReadInt(); Energy = r.ReadInt();
+            Potion = r.ReadBool(); Stars = r.ReadInt(); Strength = r.ReadInt();
             Played = (DuelCard)r.ReadByte(); Actor = r.ReadInt(); Hand = r.ReadUInt();
         }
     }
 }
+
 

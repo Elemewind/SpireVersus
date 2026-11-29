@@ -3,8 +3,8 @@ using System.Collections.Generic;
 
 namespace SpireVersus.Combat
 {
-    public enum DuelCard : byte { Empty, Strike, Defend }
-    public enum DuelMove : byte { Join, Play, EndTurn, Leave }
+    public enum DuelCard : byte { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars }
+    public enum DuelMove : byte { Join, Play, EndTurn, Leave, Potion }
 
     // Host-owned private deck for a predefined Quick Duel loadout.
     internal sealed class DuelDeck
@@ -14,10 +14,15 @@ namespace SpireVersus.Combat
         private readonly Random random;
         public readonly DuelCard[] Hand = new DuelCard[5];
 
-        public DuelDeck(Random random)
+        public DuelDeck(Random random, IDuelEffects effects, int seat)
         {
             this.random = random;
             for (int i = 0; i < 5; i++) { discard.Add(DuelCard.Strike); discard.Add(DuelCard.Defend); }
+            if (effects != null)
+            {
+                discard[0] = DuelCard.TwinStrike;
+                if (effects.IsRegent(seat)) { discard[2] = DuelCard.Venerate; discard[3] = DuelCard.CloakOfStars; }
+            }
         }
 
         public void DrawHand()
@@ -55,6 +60,19 @@ namespace SpireVersus.Combat
         int ResolveHit(int seat, IncomingHit hit);
     }
 
+    public interface IDuelEffects : IDuelCreatures
+    {
+        bool IsRegent(int actor);
+        bool HasPotion(int actor);
+        int Stars(int actor);
+        int Strength(int actor);
+        int Cost(DuelCard card);
+        int StarCost(DuelCard card);
+        bool TargetsEnemy(DuelCard card);
+        void PlayCard(int actor, DuelCard card, int target, Action<int> queue);
+        void UsePotion(int actor);
+    }
+
     public sealed class QuickDuel
     {
         private readonly DuelDeck[] decks;
@@ -62,6 +80,10 @@ namespace SpireVersus.Combat
         private readonly IDuelCreatures creatures;
         private readonly int[] blocks = new int[2], intentions = new int[2];
         private readonly int strike, defend, strikeCost, defendCost;
+        private readonly IDuelEffects effects;
+        public bool HasPotion(int seat) => effects?.HasPotion(seat) ?? false;
+        public int Stars(int seat) => effects?.Stars(seat) ?? 0;
+        public int Strength(int seat) => effects?.Strength(seat) ?? 0;
         public uint Sequence { get; private set; }
         public int Active => match.Active;
         public int Winner => match.Winner;
@@ -77,13 +99,14 @@ namespace SpireVersus.Combat
             if (strike <= 0 || defend < 0 || strikeCost < 0 || defendCost < 0)
                 throw new ArgumentOutOfRangeException();
             this.creatures = creatures;
+            effects = creatures as IDuelEffects;
             this.strike = strike;
             this.defend = defend;
             this.strikeCost = strikeCost;
             this.defendCost = defendCost;
             match = new DuelMatch(1, starter);
             match.BeginCheckpoint(hp, hp, hp, hp, true);
-            decks = new[] { new DuelDeck(random), new DuelDeck(random) };
+            decks = new[] { new DuelDeck(random, effects, 0), new DuelDeck(random, effects, 1) };
             BeginTurn();
         }
 
@@ -110,14 +133,26 @@ namespace SpireVersus.Combat
                 intentions[seat] = 0;
                 if (Winner < 0) BeginTurn();
             }
+            else if (move == DuelMove.Potion)
+            {
+                if (!HasPotion(seat) || target != seat || slot != 0) return false;
+                effects.UsePotion(seat);
+            }
             else if (move == DuelMove.Play && (uint)slot < 5)
             {
                 DuelCard card = Card(seat, slot);
                 if (card == DuelCard.Empty) return false;
-                bool attacks = card == DuelCard.Strike;
-                int cost = attacks ? strikeCost : defendCost;
+                bool attacks = effects?.TargetsEnemy(card) ?? (card == DuelCard.Strike);
+                int cost = effects?.Cost(card) ?? (attacks ? strikeCost : defendCost);
+                if (effects != null && effects.StarCost(card) > Stars(seat)) return false;
                 if (target != (attacks ? 1 - seat : seat) || cost > Energy) return false;
-                if (attacks)
+                if (effects != null)
+                    effects.PlayCard(seat, card, target, amount =>
+                    {
+                        match.QueueHit(seat, match.Revision, amount);
+                        intentions[target] += amount;
+                    });
+                else if (attacks)
                 {
                     match.QueueHit(seat, match.Revision, strike);
                     intentions[target] += strike;
@@ -133,5 +168,6 @@ namespace SpireVersus.Combat
         }
     }
 }
+
 
 

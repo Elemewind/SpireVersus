@@ -7,9 +7,9 @@ Target v0.114.0 (a7b9a9c0), .NET 9. Game references stay local.
 [B] 01 mod and multiplayer integration
 [>] 02 Standard and Blitz Race
 [>] 03 1v1 combat rules
-[>] 04 starter card compatibility
+[>] 04 native card, power, relic and potion compatibility
 [>] 05 lives and showdown
-[ ] 06 Standard and Blitz PvP
+[>] 06 checkpoint roster restoration; live checkpoint scheduling pending
 [>] 07 Quick Duel, other variants pending
 [ ] 08 lobby, spectating, rematches and UI
 [ ] 09 Boss Rush, 3-4 players and teams
@@ -28,11 +28,11 @@ Combat/DuelMatch.cs handles individual incoming hits, revision guards, alternati
 Integration/RaceController.cs adds a native Race button on Standard and Blitz multiplayer selection screens. Both players opt in. RaceAgreement negotiates a fresh host session and registers progress handlers before unlocking embark. Vanilla lobby cleanup with disconnectSession=false releases menu polling; the race then owns updates until run cleanup. The HUD shows opponent progress and the host-adjudicated winner. The first finish or defeat observed by the host settles a 1v1 race. Disconnects mark it interrupted. Race saves, independent seeds and spectating remain pending.
 
 ## Quick Duel
-Both peers select Quick Duel in an unready two-player lobby. No PvE run starts. The host owns two shuffled ten-card Strike/Defend decks, 40 HP, three energy and five-card opening hands. Each reliable request carries session, client nonce, revision, slot and target. The host validates ownership, turn, hand, target and cost; views disclose only the recipient hand and public card plays. Strike targets the opponent; Defend targets self. Native model values, Creature HP/Block methods, NCard rendering and NIntent display are integrated. The adapter covers these two unmodified card effects. General CardModel.OnPlay, reactive powers/relics, character mechanics and checkpoint deck import remain open.
+Both peers opt in at a two-player lobby. Host owns private decks, turn, energy, targeting and hit queues. NativeDuelEffects runs audited native card OnPlay, potion OnUse and relic hooks on detached combatants. Only commands for the current duel effect and its owner enter the adapter. Strike, Defend and Twin Strike use native model code. Each predefined loadout has Vajra and one Block Potion. Regent additionally gets Divine Right, Venerate and Cloak of Stars. Each attack hit is calculated at play time and settles against defender Block at turn end.
 
+CheckpointPlayer uses native player serialization to restore copies at full HP bound to separate lobby IDs. NativeDuelEffects.FromCheckpoint uses the restored inventories, including upgrades and potion slots. NativeEffects test executes an upgraded deck card and consumes a potion on the copy. The checkpoint adapter is not yet reachable from an act transition. It does not support arbitrary card hooks, enchantments, or all relics.
 ## Build and validation
-PowerShell 7 with bundled Roslyn: Build.ps1 -GameDir <game> builds artifacts/SpireVersus.dll against local game/.NET 9 binaries. No proprietary dependencies committed. Tests/RaceLink.ps1 -GameDir <game> compiles again and passes two simulated peers with native packet serialization, independent room progress, stale/duplicate/gap checks and handler cleanup. Tests/DuelRules.ps1 passes. Race agreement and winner convergence pass on simulated endpoints. All 11 Harmony hooks installed in an isolated process using the game-supplied .NET 9 runtime. Tests/QuickDuel.ps1 passes lobby join through lethal and leave with two simulated peers, native packet codecs, card values, and Creature HP/Block. UI and live two-client play remain unverified.
+PowerShell 7 with bundled Roslyn: Build.ps1 -GameDir <game> builds artifacts/SpireVersus.dll against local game/.NET 9 binaries. No proprietary dependencies committed. Tests/RaceLink.ps1 -GameDir <game> compiles again and passes two simulated peers with native packet serialization, independent room progress, stale/duplicate/gap checks and handler cleanup. Tests/DuelRules.ps1 passes. Race agreement and winner convergence pass on simulated endpoints. Tests/NativeEffects.ps1 runs under the game-supplied .NET 9 runtime with 16 Harmony hooks. Verified native Twin Strike hits, Strength, Regent stars, Block Potion and isolated checkpoint deck play. Tests/QuickDuel.ps1 passes lobby join through lethal and leave with two simulated peers, native packet codecs, card values, and Creature HP/Block. UI and live two-client play remain unverified.
 
 ## Next
-Extend the verified two-card adapter to native card effects and checkpoint duels. Validate the lobby scene, NCard and NIntent lifecycle on a live build. Still pending: real scene transitions and rendering, competitive save/reconnect, remaining modes and final release checks.
-
+Wire checkpoint ready-up, deck-instance hand selection and restoration into Standard/Blitz act transitions. Extend supported native primitives, reactive hooks and character mechanics. Graphical and live multiplayer checks remain pending.

@@ -28,7 +28,7 @@ namespace SpireVersus.Integration
         private readonly NIntent intent;
         // Presentation-only owner for native intent preview outside a PvE room.
         private readonly Creature previewOwner = new Creature((Player)null, 40, 40);
-        private readonly NPopupYesNoButton aim, end;
+        private readonly NPopupYesNoButton aim, end, potion;
         private readonly Button[] slots = new Button[5];
         private readonly NCard[] cards = new NCard[5];
         private readonly DuelCard[] shown = new DuelCard[5];
@@ -36,8 +36,7 @@ namespace SpireVersus.Integration
         private int selected = -1;
         private const string ButtonScene = "res://scenes/ui/abandon_run_yes_button.tscn";
 
-        private static CardModel Model(DuelCard id) => id == DuelCard.Strike
-            ? ModelDb.Card<StrikeIronclad>() : ModelDb.Card<DefendIronclad>();
+        private static CardModel Model(DuelCard id) => NativeDuelEffects.Model(id);
 
         public static QuickDuel NewMatch(StartRunLobby lobby)
         {
@@ -47,8 +46,8 @@ namespace SpireVersus.Integration
                 throw new InvalidOperationException("Starter card targeting changed.");
             var rng = new Random(System.Security.Cryptography.RandomNumberGenerator.GetInt32(int.MaxValue));
             var players = lobby.GeneratePlayers(rng.Next().ToString(System.Globalization.CultureInfo.InvariantCulture));
-            var bodies = new DuelCreatures(players.Single(p => p.NetId == lobby.NetService.NetId),
-                players.Single(p => p.NetId != lobby.NetService.NetId), 40, attack.DynamicVars.Damage.Props);
+            var bodies = new NativeDuelEffects(players.Single(p => p.NetId == lobby.NetService.NetId),
+                players.Single(p => p.NetId != lobby.NetService.NetId), 40);
             return new QuickDuel(rng, rng.Next(2), 40, (int)attack.DynamicVars.Damage.BaseValue,
                 (int)guard.DynamicVars.Block.BaseValue, attack.EnergyCost.Canonical, guard.EnergyCost.Canonical, bodies);
         }
@@ -84,6 +83,8 @@ namespace SpireVersus.Integration
             aim.SetText("Opponent");
             end = ActionButton(0.83f, 0.91f, () => link.Submit(DuelMove.EndTurn, 0, 0));
             end.SetText("End Turn");
+            potion = ActionButton(0.55f, 0.91f, () => link.Submit(DuelMove.Potion, 0, (byte)link.Seat));
+            potion.SetText("Block Potion");
             var leave = ActionButton(0.14f, 0.91f, () => CloseRequested?.Invoke());
             leave.SetText("Leave");
             link.Changed += Render;
@@ -110,9 +111,11 @@ namespace SpireVersus.Integration
         private void Choose(int slot)
         {
             if (!link.Started || link.View.Active != link.Seat || link.View.Winner >= 0) return;
-            if (link.View.Card(slot) == DuelCard.Defend)
+            var id = link.View.Card(slot);
+            if (id == DuelCard.Empty) return;
+            if (Model(id).TargetType != TargetType.AnyEnemy)
                 link.Submit(DuelMove.Play, (byte)slot, (byte)link.Seat);
-            else if (link.View.Card(slot) == DuelCard.Strike)
+            else
             {
                 selected = slot;
                 aim.SetEnabled(true);
@@ -140,22 +143,23 @@ namespace SpireVersus.Integration
             var v = link.View;
             bool turn = link.Started && v.Winner < 0 && v.Active == link.Seat;
             end.SetEnabled(turn);
+            potion.Visible = v.Potion;
+            potion.SetEnabled(turn && v.Potion);
             intent.Visible = link.Started && v.Winner < 0 && v.Incoming > 0;
             if (intent.Visible)
             {
-                int perHit = (int)Model(DuelCard.Strike).DynamicVars.Damage.BaseValue;
-                int hits = v.Incoming / perHit;
-                AbstractIntent display = hits > 1 ? new MultiAttackIntent(perHit, hits) : new SingleAttackIntent(perHit);
+                AbstractIntent display = new SingleAttackIntent(v.Incoming);
                 intent.Position = root.Size * new Vector2(0.68f, 0.37f);
                 intent.UpdateIntent(display, Array.Empty<Creature>(), previewOwner);
             }
             status.Text = !link.Started ? "Waiting for opponent to choose Quick Duel" :
-                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent's turn"))}   �   Energy {v.Energy}\n" +
+                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent's turn"))}   �   Energy {v.Energy}   Stars {v.Stars}   Strength {v.Strength}\n" +
                 $"You   {v.Hp} HP   {v.Block} Block   {v.Incoming} incoming\nOpponent   {v.OpponentHp} HP   {v.OpponentBlock} Block   {v.Outgoing} incoming";
             for (int i = 0; i < slots.Length; i++)
             {
                 DuelCard id = link.Started ? v.Card(i) : DuelCard.Empty;
-                slots[i].Disabled = !turn || id == DuelCard.Empty || v.Energy < 1;
+                slots[i].Disabled = !turn || id == DuelCard.Empty ||
+                    v.Energy < Model(id).EnergyCost.Canonical || v.Stars < Model(id).CanonicalStarCost;
                 if (id == shown[i]) continue;
                 if (cards[i] != null) NodePool.Free(cards[i]);
                 cards[i] = id == DuelCard.Empty ? null : RenderCard(slots[i], id, 0.65f);
@@ -181,6 +185,7 @@ namespace SpireVersus.Integration
         }
     }
 }
+
 
 
 

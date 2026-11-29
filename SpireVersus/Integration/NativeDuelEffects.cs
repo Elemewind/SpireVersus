@@ -1,0 +1,245 @@
+using System;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Commands.Builders;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
+using MegaCrit.Sts2.Core.Models.Characters;
+using MegaCrit.Sts2.Core.Models.Potions;
+using MegaCrit.Sts2.Core.Models.Powers;
+using MegaCrit.Sts2.Core.Models.Relics;
+using MegaCrit.Sts2.Core.Rooms;
+using MegaCrit.Sts2.Core.ValueProps;
+using SpireVersus.Combat;
+
+namespace SpireVersus.Integration
+{
+    // Only audited effects whose primitives finish synchronously may enter this scope.
+    // The model's virtual effect builds its own attack, hit count, target and resource changes.
+    internal sealed class NativeDuelEffects : IDuelEffects
+    {
+        [ThreadStatic] private static NativeDuelEffects current;
+        private readonly Player[] players;
+        private readonly BlockPotion[] potions = new BlockPotion[2];
+        private readonly bool checkpoint;
+        private readonly bool[] opened = new bool[2];
+        private readonly CombatState combat = new CombatState();
+        private int seat;
+        private Action<int> damage;
+        private readonly PlayerChoiceContext choices = new BlockingPlayerChoiceContext();
+        private readonly CombatRoom room;
+        private static readonly MethodInfo Play = AccessTools.Method(typeof(CardModel), "OnPlay");
+        private static readonly MethodInfo Use = AccessTools.Method(typeof(PotionModel), "OnUse");
+
+        public NativeDuelEffects(Player host, Player client, int hp)
+            : this(host, client, hp, false) { }
+
+        public static NativeDuelEffects FromCheckpoint(CheckpointPlayer a, ulong hostId, CheckpointPlayer b, ulong clientId)
+        {
+            if (hostId == clientId) throw new ArgumentException("Duplicate checkpoint peer.");
+            return new NativeDuelEffects(a.Restore(hostId), b.Restore(clientId), 0, true);
+        }
+
+        private NativeDuelEffects(Player host, Player client, int hp, bool checkpoint)
+        {
+            this.checkpoint = checkpoint;
+            players = new[] { host, client };
+            room = new CombatRoom(combat);
+            for (int actor = 0; actor < 2; actor++)
+            {
+                Player p = players[actor];
+                if (!checkpoint)
+                {
+                    p.Creature.SetMaxHpInternal(hp);
+                    p.Creature.SetCurrentHpInternal(hp);
+                }
+                potions[actor] = checkpoint ? p.Potions.OfType<BlockPotion>().FirstOrDefault() :
+                    (BlockPotion)ModelDb.Potion<BlockPotion>().ToMutable();
+                if (!checkpoint) potions[actor].Owner = p;
+                p.ResetCombatState();
+                combat.AddPlayer(p);
+            }
+        }
+
+        public static CardModel Model(DuelCard id) => id switch
+        {
+            DuelCard.Strike => ModelDb.Card<StrikeIronclad>(),
+            DuelCard.Defend => ModelDb.Card<DefendIronclad>(),
+            DuelCard.TwinStrike => ModelDb.Card<TwinStrike>(),
+            DuelCard.Venerate => ModelDb.Card<Venerate>(),
+            DuelCard.CloakOfStars => ModelDb.Card<CloakOfStars>(),
+            _ => throw new ArgumentOutOfRangeException(nameof(id))
+        };
+
+        public static void Install(Harmony harmony)
+        {
+            void Patch(Type type, string name, Func<MethodInfo,bool> filter, string callback)
+            {
+                var method = AccessTools.GetDeclaredMethods(type).Single(m => m.Name == name && filter(m));
+                harmony.Patch(method, prefix: new HarmonyMethod(typeof(NativeDuelEffects), callback));
+            }
+            Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
+            Patch(typeof(CreatureCmd), "GainBlock", m => m.GetParameters().Length == 5, nameof(GrantBlock));
+            Patch(typeof(PowerCmd), "Apply", m => !m.IsGenericMethod, nameof(ApplyPower));
+            Patch(typeof(PlayerCmd), "GainStars", m => true, nameof(GrantStars));
+            Patch(typeof(CreatureCmd), "TriggerAnim", m => true, nameof(Animate));
+        }
+
+        private void Within(int actor, Func<Task> effect, Action<int> queue = null)
+        {
+            if (current != null) throw new InvalidOperationException("Nested duel effect.");
+            current = this;
+            seat = actor;
+            damage = queue;
+            try
+            {
+                Task task = effect();
+                if (!task.IsCompleted) throw new InvalidOperationException("Unexpected asynchronous duel effect.");
+                task.GetAwaiter().GetResult();
+            }
+            finally { damage = null; current = null; }
+        }
+
+        private Creature Body => players[seat].Creature;
+        private static bool Attack(AttackCommand __instance, decimal ____damagePerHit, int ____hitCount,
+            Creature ____singleTarget, ref Task<AttackCommand> __result)
+        {
+            var d = current;
+            if (d == null || __instance.Attacker != d.Body) return true;
+            if (____singleTarget != d.players[1-d.seat].Creature || d.damage == null)
+                throw new InvalidOperationException("Unexpected duel attack target.");
+            var card = (CardModel)__instance.ModelSource;
+            var power = d.Body.GetPower<StrengthPower>();
+            decimal bonus = power?.ModifyDamageAdditive(____singleTarget, ____damagePerHit,
+                __instance.DamageProps, d.Body, card, __instance.CardPlay) ?? 0;
+            int amount = Math.Max(0, (int)(____damagePerHit + bonus));
+            for (int i = 0; i < ____hitCount; i++) d.damage(amount);
+            __result = Task.FromResult(__instance);
+            return false;
+        }
+
+        private static bool GrantBlock(Creature creature, decimal amount, ref Task<decimal> __result)
+        {
+            if (current == null || current.Body != creature) return true;
+            int before = creature.Block;
+            creature.GainBlockInternal(amount);
+            __result = Task.FromResult((decimal)(creature.Block - before));
+            return false;
+        }
+
+        private static bool ApplyPower(PowerModel power, Creature target, decimal amount, ref Task __result)
+        {
+            if (current == null || current.Body != target) return true;
+            if (power is not StrengthPower) throw new InvalidOperationException("Unsupported duel power.");
+            var existing = target.GetPower<StrengthPower>();
+            if (existing == null) power.ApplyInternal(target, amount, true);
+            else existing.SetAmount(existing.Amount + (int)amount, true);
+            __result = Task.CompletedTask;
+            return false;
+        }
+
+        private static bool GrantStars(Player player, decimal amount, ref Task __result)
+        {
+            if (current == null || player != current.players[current.seat]) return true;
+            player.PlayerCombatState.GainStars(amount);
+            __result = Task.CompletedTask;
+            return false;
+        }
+
+        private static bool Animate(Creature creature, ref Task __result)
+        {
+            if (current == null || creature != current.Body) return true;
+            __result = Task.CompletedTask;
+            return false;
+        }
+
+        public bool IsRegent(int actor) => players[actor].Character is Regent;
+        public int Stars(int actor) => players[actor].PlayerCombatState.Stars;
+        public int Strength(int actor) => players[actor].Creature.GetPowerAmount<StrengthPower>();
+        public int Block(int actor) => players[actor].Creature.Block;
+        public bool HasPotion(int actor) => potions[actor] != null;
+        public int Cost(DuelCard card) => Model(card).EnergyCost.Canonical;
+        public bool TargetsEnemy(DuelCard card) => Model(card).TargetType == TargetType.AnyEnemy;
+        public int StarCost(DuelCard card) => Math.Max(0, Model(card).CanonicalStarCost);
+        public void BeginTurn(int actor)
+        {
+            var p = players[actor];
+            p.Creature.LoseBlockInternal(p.Creature.Block);
+            if (opened[actor]) return;
+            opened[actor] = true;
+            if (checkpoint)
+            {
+                foreach (var owned in p.Relics)
+                {
+                    if (owned is Vajra || owned is DivineRight) Within(actor, () => owned.AfterRoomEntered(room));
+                    if (owned is Anchor) Within(actor, () => owned.BeforeCombatStart());
+                }
+                return;
+            }
+            var relic = ModelDb.Relic<Vajra>().ToMutable();
+            relic.Owner = p;
+            Within(actor, () => relic.AfterRoomEntered(room));
+            if (IsRegent(actor))
+            {
+                var starter = ModelDb.Relic<DivineRight>().ToMutable();
+                starter.Owner = p;
+                Within(actor, () => starter.AfterRoomEntered(room));
+            }
+        }
+
+        public void UsePotion(int actor)
+        {
+            var p = players[actor];
+            var item = potions[actor] ?? throw new InvalidOperationException("Potion already used.");
+            Within(actor, () => (Task)Use.Invoke(item, new object[] { choices, p.Creature }));
+            if (checkpoint) p.DiscardPotionInternal(item, true);
+            potions[actor] = checkpoint ? p.Potions.OfType<BlockPotion>().FirstOrDefault() : null;
+        }
+
+        public void PlayCard(int actor, DuelCard id, int target, Action<int> queue)
+        {
+            var card = Model(id).ToMutable();
+            card.Owner = players[actor];
+            InvokeCard(actor, card, target, queue);
+        }
+
+        public void PlayCheckpointCard(int actor, int deckIndex, int target, Action<int> queue)
+        {
+            if (!checkpoint) throw new InvalidOperationException();
+            var card = players[actor].Deck.Cards[deckIndex];
+            if (card.Enchantment != null || card.Affliction != null ||
+                !(card is StrikeIronclad || card is DefendIronclad || card is TwinStrike ||
+                  card is CloakOfStars || card is Venerate)) throw new NotSupportedException(card.Id.ToString());
+            if (target != (card.TargetType == TargetType.AnyEnemy ? 1-actor : actor) ||
+                Math.Max(0, card.CanonicalStarCost) > Stars(actor)) throw new InvalidOperationException();
+            InvokeCard(actor, card, target, queue);
+        }
+
+        private void InvokeCard(int actor, CardModel card, int target, Action<int> queue)
+        {
+            var p = players[actor];
+            var play = new CardPlay { Card = card, Player = p, Target = players[target].Creature,
+                ResultPile = PileType.Discard, Resources = default, IsAutoPlay = false, PlayIndex = 0, PlayCount = 1 };
+            Within(actor, () => (Task)Play.Invoke(card, new object[] { choices, play }), queue);
+            p.PlayerCombatState.LoseStars(Math.Max(0, card.CanonicalStarCost));
+        }
+
+        public void GainBlock(int actor, int amount) => players[actor].Creature.GainBlockInternal(amount);
+        public int ResolveHit(int actor, IncomingHit hit)
+        {
+            var c = players[actor].Creature;
+            decimal absorbed = c.DamageBlockInternal(hit.Amount, ValueProp.Move, false);
+            c.LoseHpInternal(hit.Amount - absorbed, false);
+            return c.CurrentHp;
+        }
+    }
+}
+

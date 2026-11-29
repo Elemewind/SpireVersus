@@ -43,6 +43,7 @@ namespace SpireVersus.Integration
         public static void Initialize()
         {
             var patches = new Harmony("SpireVersus.Race");
+            NativeDuelEffects.Install(patches);
             foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
             {
                 Patch(patches, screen, "AfterInitialized", nameof(ShowOption), false);
@@ -309,6 +310,7 @@ namespace SpireVersus.Integration
         }
     }
 }
+
 
 
 
