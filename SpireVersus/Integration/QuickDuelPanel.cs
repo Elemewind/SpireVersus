@@ -135,7 +135,7 @@ namespace SpireVersus.Integration
             if (!link.Started || link.View.Active != link.Seat || link.View.Winner >= 0) return;
             var id = link.View.Card(slot);
             if (id == DuelCard.Empty) return;
-            if (Model(id).TargetType != TargetType.AnyEnemy)
+            if (!NativeDuelEffects.TargetsOpponent(Model(id).TargetType))
                 link.Submit(DuelMove.Play, (byte)slot, (byte)link.Seat);
             else
             {
@@ -188,13 +188,16 @@ namespace SpireVersus.Integration
             for (int i = 0; i < slots.Length; i++)
             {
                 DuelCard id = link.Started ? v.Card(i) : DuelCard.Empty;
-                slots[i].Disabled = !turn || id == DuelCard.Empty ||
-                    v.Energy < Model(id).EnergyCost.Canonical || v.Stars < Model(id).CanonicalStarCost;
-                if (id == shown[i] && v.Upgrade(i) == shownUpgrade[i]) continue;
-                shownUpgrade[i] = v.Upgrade(i);
-                if (cards[i] != null) NodePool.Free(cards[i]);
-                cards[i] = id == DuelCard.Empty ? null : RenderCard(slots[i], id, 0.65f,shownUpgrade[i]);
-                shown[i] = id;
+                if (id != shown[i] || v.Upgrade(i) != shownUpgrade[i])
+                {
+                    shownUpgrade[i] = v.Upgrade(i);
+                    if (cards[i] != null) NodePool.Free(cards[i]);
+                    cards[i] = id == DuelCard.Empty ? null : RenderCard(slots[i], id, 0.65f, shownUpgrade[i]);
+                    shown[i] = id;
+                }
+                var model = cards[i]?.Model;
+                slots[i].Disabled = !turn || model == null ||
+                    v.Energy < model.EnergyCost.Canonical || v.Stars < model.CanonicalStarCost;
             }
             if (lastCard != null) { NodePool.Free(lastCard); lastCard = null; }
             if (v.Played != DuelCard.Empty)

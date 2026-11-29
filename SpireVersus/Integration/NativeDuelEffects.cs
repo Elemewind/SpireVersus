@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Commands.Builders;
 using MegaCrit.Sts2.Core.Combat;
@@ -67,6 +68,17 @@ namespace SpireVersus.Integration
                 if (!checkpoint) potions[actor].Owner = p;
                 p.ResetCombatState();
                 combat.AddPlayer(p);
+                if (checkpoint)
+                {
+                    var skipped = p.Deck.Cards.Where(c => c.Enchantment != null || c.Affliction != null ||
+                        !modelsByType.Value.ContainsKey(c.GetType())).Select(c => c.Id.ToString())
+                        .Concat(p.Relics.Where(r => r is not Vajra and not DivineRight and not Anchor and not OddlySmoothStone)
+                            .Select(r => r.Id.ToString()))
+                        .Concat(p.Potions.Where(item => item != null && item is not BlockPotion).Select(item => item.Id.ToString()))
+                        .Distinct().ToArray();
+                    if (skipped.Length > 0)
+                        MegaCrit.Sts2.Core.Logging.Log.Warn($"Spire Versus seat {actor}: limited duel compatibility for {string.Join(", ", skipped)}");
+                }
             }
         }
 
@@ -74,6 +86,10 @@ namespace SpireVersus.Integration
         {
             DuelCard.Strike => ModelDb.Card<StrikeIronclad>(),
             DuelCard.Defend => ModelDb.Card<DefendIronclad>(),
+            DuelCard.IronWave => ModelDb.Card<IronWave>(),
+            DuelCard.SwordBoomerang => ModelDb.Card<SwordBoomerang>(),
+            DuelCard.Footwork => ModelDb.Card<Footwork>(),
+            DuelCard.Inflame => ModelDb.Card<Inflame>(),
             DuelCard.PoisonedStab => ModelDb.Card<PoisonedStab>(),
             DuelCard.TwinStrike => ModelDb.Card<TwinStrike>(),
             DuelCard.Venerate => ModelDb.Card<Venerate>(),
@@ -98,6 +114,7 @@ namespace SpireVersus.Integration
                 var method = AccessTools.GetDeclaredMethods(type).Single(m => m.Name == name && filter(m));
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(NativeDuelEffects), callback));
             }
+            Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
             Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
             Patch(typeof(CreatureCmd), "GainBlock", m => m.GetParameters().Length == 5, nameof(GrantBlock));
             Patch(typeof(PowerCmd), "Apply", m => !m.IsGenericMethod, nameof(ApplyPower));
@@ -127,29 +144,39 @@ namespace SpireVersus.Integration
             finally { damage = null; current = null; }
         }
 
+        // The global CombatManager may be idle while a checkpoint duel is active.
+        private static bool CombatListeners(ICombatState combatState, ref IEnumerable<AbstractModel> __result)
+        {
+            if (current == null || !ReferenceEquals(combatState, current.combat)) return true;
+            __result = combatState.IterateHookListeners();
+            return false;
+        }
+
         private Creature Body => players[seat].Creature;
         private static bool Attack(AttackCommand __instance, decimal ____damagePerHit, int ____hitCount,
             Creature ____singleTarget, ref Task<AttackCommand> __result)
         {
             var d = current;
             if (d == null || __instance.Attacker != d.Body) return true;
-            if (____singleTarget != d.players[1-d.seat].Creature || d.damage == null)
+            var opponent = d.players[1 - d.seat].Creature;
+            bool opposingGroup = ____singleTarget == null && (__instance.IsMultiTargeted || __instance.IsRandomlyTargeted)
+                && __instance.TargetSide != d.Body.Side;
+            if ((____singleTarget != opponent && !opposingGroup) || d.damage == null)
                 throw new InvalidOperationException("Unexpected duel attack target.");
             var card = (CardModel)__instance.ModelSource;
-            var power = d.Body.GetPower<StrengthPower>();
-            decimal bonus = power?.ModifyDamageAdditive(____singleTarget, ____damagePerHit,
-                __instance.DamageProps, d.Body, card, __instance.CardPlay) ?? 0;
-            int amount = Math.Max(0, (int)(____damagePerHit + bonus));
+            var modified = Hook.ModifyDamage(d.combat.RunState, d.combat, opponent, d.Body, ____damagePerHit,
+                __instance.DamageProps, card, __instance.CardPlay, ModifyDamageHookType.All, CardPreviewMode.None, out _);
+            int amount = Math.Max(0, (int)modified);
             for (int i = 0; i < ____hitCount; i++) d.damage(amount);
             __result = Task.FromResult(__instance);
             return false;
         }
 
-        private static bool GrantBlock(Creature creature, decimal amount, ref Task<decimal> __result)
+        private static bool GrantBlock(Creature creature, decimal amount, ValueProp props, CardPlay cardPlay, ref Task<decimal> __result)
         {
             if (current == null || current.Body != creature) return true;
             int before = creature.Block;
-            creature.GainBlockInternal(amount);
+            creature.GainBlockInternal(Hook.ModifyBlock(current.combat, creature, amount, props, cardPlay?.Card, cardPlay, out _));
             __result = Task.FromResult((decimal)(creature.Block - before));
             return false;
         }
@@ -195,7 +222,7 @@ namespace SpireVersus.Integration
         private static bool ApplyPower(PowerModel power, Creature target, decimal amount, ref Task __result)
         {
             if (current == null || (current.Body != target && current.players[1-current.seat].Creature != target)) return true;
-            if (power is not StrengthPower && power is not PoisonPower) throw new InvalidOperationException("Unsupported duel power.");
+            if (power is not DexterityPower && power is not StrengthPower && power is not PoisonPower) throw new InvalidOperationException("Unsupported duel power.");
             var existing = target.Powers.FirstOrDefault(p=>p.GetType()==power.GetType());
             if (existing == null) power.ApplyInternal(target, amount, true);
             else existing.SetAmount(existing.Amount + (int)amount, true);
@@ -224,7 +251,9 @@ namespace SpireVersus.Integration
         public int Block(int actor) => players[actor].Creature.Block;
         public bool HasPotion(int actor) => potions[actor] != null;
         public int Cost(DuelCard card) => Model(card).EnergyCost.Canonical;
-        public bool TargetsEnemy(DuelCard card) => Model(card).TargetType == TargetType.AnyEnemy;
+        public static bool TargetsOpponent(TargetType type) =>
+            type is TargetType.AnyEnemy or TargetType.AllEnemies or TargetType.RandomEnemy;
+        public bool TargetsEnemy(DuelCard card) => TargetsOpponent(Model(card).TargetType);
         public int StarCost(DuelCard card) => Math.Max(0, Model(card).CanonicalStarCost);
         public void BeginTurn(int actor)
         {
@@ -236,7 +265,7 @@ namespace SpireVersus.Integration
             {
                 foreach (var owned in p.Relics)
                 {
-                    if (owned is Vajra || owned is DivineRight) Within(actor, () => owned.AfterRoomEntered(room));
+                    if (owned is OddlySmoothStone || owned is Vajra || owned is DivineRight) Within(actor, () => owned.AfterRoomEntered(room));
                     if (owned is Anchor) Within(actor, () => owned.BeforeCombatStart());
                 }
                 return;
@@ -273,24 +302,14 @@ namespace SpireVersus.Integration
         public int MaxHp(int actor) => players[actor].Creature.MaxHp;
         public int EnergyCost(int actor, int index) => players[actor].Deck.Cards[index].EnergyCost.Canonical;
         public int StarCost(int actor, int index) => Math.Max(0, players[actor].Deck.Cards[index].CanonicalStarCost);
+        private static readonly Lazy<Dictionary<Type, DuelCard>> modelsByType = new(() =>
+            Enum.GetValues<DuelCard>().Where(id => id != DuelCard.Empty).ToDictionary(id => Model(id).GetType()));
+
         public DuelCard Kind(int actor, int index)
         {
             var card = players[actor].Deck.Cards[index];
             if (card.Enchantment != null || card.Affliction != null) return DuelCard.Empty;
-            return card switch {
-                StrikeIronclad => DuelCard.Strike, DefendIronclad => DuelCard.Defend,
-                StrikeSilent => DuelCard.StrikeSilent,
-                DefendSilent => DuelCard.DefendSilent,
-                StrikeDefect => DuelCard.StrikeDefect,
-                DefendDefect => DuelCard.DefendDefect,
-                StrikeRegent => DuelCard.StrikeRegent,
-                DefendRegent => DuelCard.DefendRegent,
-                StrikeNecrobinder => DuelCard.StrikeNecrobinder,
-                DefendNecrobinder => DuelCard.DefendNecrobinder,
-                StrikeFool => DuelCard.StrikeFool,
-                DefendFool => DuelCard.DefendFool,
-                PoisonedStab => DuelCard.PoisonedStab, TwinStrike => DuelCard.TwinStrike, Venerate => DuelCard.Venerate,
-                CloakOfStars => DuelCard.CloakOfStars, _ => DuelCard.Empty };
+            return modelsByType.Value.TryGetValue(card.GetType(), out var kind) ? kind : DuelCard.Empty;
         }
 
         public void PlayCheckpointCard(int actor, int deckIndex, int target, Action<int> queue)
@@ -298,7 +317,7 @@ namespace SpireVersus.Integration
             if (!checkpoint) throw new InvalidOperationException();
             var card = players[actor].Deck.Cards[deckIndex];
             if (Kind(actor,deckIndex) == DuelCard.Empty) throw new NotSupportedException(card.Id.ToString());
-            if (target != (card.TargetType == TargetType.AnyEnemy ? 1-actor : actor) ||
+            if (target != (TargetsOpponent(card.TargetType) ? 1-actor : actor) ||
                 Math.Max(0, card.CanonicalStarCost) > Stars(actor)) throw new InvalidOperationException();
             InvokeCard(actor, card, target, queue);
         }

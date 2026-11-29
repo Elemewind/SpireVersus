@@ -408,3 +408,12 @@ Use my connected GitHub repository as the persistent workspace for Spire Versus.
 Use Git history and PROJECT.md to preserve context and minimize repeated research and token consumption.
 
 
+
+## Remaining roadmap
+
+01. Native combat compatibility. Exercise native models on the game runtime and track exceptions by shared dependency.
+02. Multiplayer menu and synchronized lobby settings. Add a native parchment Versus panel beside Host and Join, then a parchment selector for Standard Race, Blitz Race, Standard PvP, Blitz PvP and Progressive Duel. Continue to native character selection and lobby settings. Guests use vanilla Join and receive the host mode and rules. Preserve native assets, typography, animation, sound and navigation. Quick Duel stays internal.
+03. Gameplay and balancing. Require a synchronized, configurable PvP-only HP multiplier and restore original run HP and maximum HP after duels. Open proposals include temporary pre-duel healing, a card limit with unlimited option, second-seat Block/energy/draw/HP/Intangible only if queued-damage testing warrants it, and PvP-only HP-dependent relic scaling (especially Beating Remnant) without double-scaling percentages.
+04. Native UI and QoL. Share one native attack-intent formatter across PvP modes. Preserve order (6×3, 6×2 + 8, or 6 + 8 + 6), with totals and an ordered native tooltip for long sequences. Reuse native icons and HUD components for opponent character, HP, act, floor, activity and lives.
+05. Comprehensive audit, debugging and packaging.
+06. Final user multiplayer testing and fixes. Team PvP is outside this roadmap.

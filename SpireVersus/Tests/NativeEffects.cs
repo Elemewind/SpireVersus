@@ -163,7 +163,54 @@ class Harness {
    }
    if(original.Creature.CurrentHp!=17)throw new Exception("Run HP changed");
    Console.WriteLine("Two checkpoint sessions resumed after a regular duel and ended after the final rematches.");
-   return hooks.Length==20 ? 0 : 1;
+   int priorBlock = fx.Block(0);
+   var batchHits = new List<int>();
+   fx.PlayCard(0, DuelCard.Footwork, 0, batchHits.Add);
+   fx.PlayCard(0, DuelCard.Inflame, 0, batchHits.Add);
+   fx.PlayCard(0, DuelCard.IronWave, 1, batchHits.Add);
+   if (fx.Block(0) - priorBlock != 7 || !batchHits.SequenceEqual(new[]{8}))
+       throw new Exception($"Iron Wave block={fx.Block(0)-priorBlock}, hits={string.Join(",",batchHits)}");
+   batchHits.Clear();
+   fx.PlayCard(0, DuelCard.SwordBoomerang, 1, batchHits.Add);
+   if (!fx.TargetsEnemy(DuelCard.SwordBoomerang) || !batchHits.SequenceEqual(new[]{6,6,6}))
+       throw new Exception($"Random attack hits={string.Join(",",batchHits)}");
+   Console.WriteLine("Native Strength and Dexterity modifiers verified on mixed block/attack and random multihit effects.");
+   var registered = Enum.GetValues<DuelCard>().Where(id => id != DuelCard.Empty).ToArray();
+   var getModel = type.GetMethod("Model");
+   var catalogPlayer = Create(ModelDb.Character<Regent>(), 33);
+   AccessTools.Property(typeof(Player),"PlayerRng").SetValue(catalogPlayer,rng);
+   AccessTools.Property(typeof(Player),"PlayerOdds").SetValue(catalogPlayer,new PlayerOddsSet(rng));
+   var matrix = registered.SelectMany(id => Enumerable.Range(0,2).Select(_ =>
+       ((CardModel)getModel.Invoke(null, new object[]{id})).ToMutable())).ToArray();
+   AccessTools.Method(typeof(Player),"PopulateDeck").Invoke(catalogPlayer,new object[]{matrix,true});
+   for (int i = 1; i < matrix.Length; i += 2)
+   {
+       matrix[i].UpgradeInternal(true);
+       matrix[i].FinalizeUpgradeInternal();
+   }
+   catalogPlayer.AddRelicInternal(ModelDb.Relic<OddlySmoothStone>().ToMutable(),0,true);
+   var catalog = CheckpointPlayer.Capture(catalogPlayer);
+   var matrixFx = (IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{catalog,11ul,saved,22ul});
+   matrixFx.BeginTurn(0);
+   var deck = (ICheckpointDeck)matrixFx;
+   int cases = 0;
+   for (int i = 0; i < matrix.Length; i++)
+   {
+       var id = registered[i / 2];
+       if (deck.Kind(0,i) != id || deck.Upgrade(0,i) != i % 2) throw new Exception($"Restore failed for {id}");
+       if (matrixFx.Stars(0) < deck.StarCost(0,i)) matrixFx.PlayCard(0,DuelCard.Venerate,0,_=>{});
+       bool hostile = matrixFx.TargetsEnemy(id);
+       var queued = new List<int>();
+       int blockBefore = matrixFx.Block(0);
+       deck.PlayCheckpointCard(0,i,hostile ? 1 : 0,queued.Add);
+       if (hostile != (queued.Count > 0) || queued.Any(hit => hit <= 0))
+           throw new Exception($"Unexpected hit sequence for {id} upgrade {i%2}");
+       if (id == DuelCard.Defend && matrixFx.Block(0)-blockBefore != matrix[i].DynamicVars.Block.BaseValue+1)
+           throw new Exception("Oddly Smooth Stone modifier missing");
+       cases++;
+   }
+   Console.WriteLine($"{cases} base/upgraded checkpoint card cases passed.");
+   return hooks.Length==21 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }

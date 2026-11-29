@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SpireVersus.Combat
 {
-    public enum DuelCard : byte { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars, StrikeSilent, DefendSilent, StrikeDefect, DefendDefect, StrikeRegent, DefendRegent, StrikeNecrobinder, DefendNecrobinder, StrikeFool, DefendFool, PoisonedStab }
+    public enum DuelCard : byte { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars, StrikeSilent, DefendSilent, StrikeDefect, DefendDefect, StrikeRegent, DefendRegent, StrikeNecrobinder, DefendNecrobinder, StrikeFool, DefendFool, PoisonedStab, IronWave, SwordBoomerang, Footwork, Inflame }
     public enum DuelMove : byte { Join, Play, EndTurn, Leave, Potion }
 
     // Host-owned private deck for a predefined Quick Duel loadout.
@@ -184,7 +184,7 @@ namespace SpireVersus.Combat
                     void Queue(int amount)
                     {
                         match.QueueHit(seat, match.Revision, amount);
-                        intentions[target] += amount;
+                        intentions[1 - seat] += amount;
                     }
                     if (roster == null) effects.PlayCard(seat, card, target, Queue);
                     else roster.PlayCheckpointCard(seat, index, target, Queue);
