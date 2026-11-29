@@ -120,6 +120,7 @@ namespace SpireVersus.Integration
             Patch(typeof(CardCmd), "DiscardAndDraw", m => m.GetParameters().Length == 3, nameof(DiscardAndDraw));
             Patch(typeof(CardSelectCmd), "FromHand", m => m.GetParameters().Length == 5, nameof(FromHand));
             Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
+            Patch(typeof(CardModel), "IsValidTarget", m => m.GetParameters().Length == 1, nameof(ValidDuelTarget));
             Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
             Patch(typeof(CreatureCmd), "GainBlock", m => m.GetParameters().Length == 5, nameof(GrantBlock));
             Patch(typeof(PowerCmd), "Apply", m => !m.IsGenericMethod, nameof(ApplyPower));
@@ -428,6 +429,20 @@ namespace SpireVersus.Integration
         public int Block(int actor) => players[actor].Creature.Block;
         public bool HasPotion(int actor) => potions[actor] != null;
         public int Cost(DuelCard card) => Model(card).EnergyCost.Canonical;
+        private static bool ValidDuelTarget(CardModel __instance, Creature target, ref bool __result)
+        {
+            var d = current;
+            if (d == null || __instance.Owner != d.players[d.seat] || target == null ||
+                !ReferenceEquals(target.CombatState,d.combat)) return true;
+            var owner = target.Player ?? target.PetOwner;
+            if (__instance.TargetType == TargetType.AnyEnemy)
+                __result = target.IsAlive && owner == d.players[1-d.seat] && target == owner.Creature;
+            else if (__instance.TargetType == TargetType.AnyAlly)
+                __result = target.IsAlive && owner == d.players[d.seat];
+            else return true;
+            return false;
+        }
+
         public static bool TargetsOpponent(TargetType type) =>
             type is TargetType.AnyEnemy or TargetType.AllEnemies or TargetType.RandomEnemy;
         public bool TargetsEnemy(DuelCard card) => TargetsOpponent(Model(card).TargetType);

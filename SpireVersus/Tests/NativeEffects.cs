@@ -134,6 +134,15 @@ class Harness {
    var chosen=ModelDb.Card<PoisonedStab>().ToMutable(); chosen.Owner=prep;
    prep.Deck.AddInternal(chosen,0,true);
    prep.AddRelicInternal(ModelDb.Relic<Anchor>().ToMutable(),0,true);
+   // Run a second checkpoint against Block acquired after the attack was queued.
+   var blockedFx=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+   var blockedDuel=new QuickDuel(new Random(9),0,1,1,0,1,1,blockedFx,(ICheckpointDeck)blockedFx);
+   if (!blockedDuel.Apply(0,0,DuelMove.Play,0,1) || !blockedDuel.Apply(0,1,DuelMove.EndTurn,0,0))
+       throw new Exception("Failed to queue checkpoint attack");
+   blockedFx.GainBlock(1,4);
+   if (!blockedDuel.Apply(1,2,DuelMove.EndTurn,0,0) || blockedDuel.Hp(1)!=34 ||
+       blockedDuel.Block(1)!=0 || blockedDuel.Incoming(1)!=0)
+       throw new Exception("Defender Block or attacker Strength applied at the wrong boundary");
    var beforeReward=CheckpointPlayer.Capture(prep);
    chosen.UpgradeInternal(true);chosen.FinalizeUpgradeInternal();
    var afterReward=CheckpointPlayer.Capture(prep);
@@ -220,7 +229,7 @@ class Harness {
        cases++;
    }
    Console.WriteLine($"{cases} base/upgraded checkpoint card cases passed.");
-   return hooks.Length==26 ? 0 : 1;
+   return hooks.Length==27 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }

@@ -40,7 +40,10 @@ $group=switch -Regex ($name) {
 'CardPileCmd\.(Add|Move|Remove)' {'pile movement';break}
 'CardPile|CardCmd\.(Draw|Discard|Exhaust)' {'piles';break}
 'CardSelect|ChoiceContext' {'choices';break}
-'DamageResult|AttackCommand.get_Results|AttackCommand.get_DamageResults' {'hit results';break}
+'^AttackCommand\.get_Results$' {'reads attack results';break}
+'^DamageResult\.get_WasTargetKilled$' {'reads kill outcome';break}
+'^DamageResult\.get_(UnblockedDamage|TotalDamage|BlockedDamage)$' {"reads $($name.Split('_')[-1])";break}
+'DamageResult' {'other damage-result dependency';break}
 'Summon|OrbCmd|OstyCmd' {'companions';break}
 'PowerCmd' {'powers';break}
 default {$null}

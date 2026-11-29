@@ -417,3 +417,6 @@ Use Git history and PROJECT.md to preserve context and minimize repeated researc
 04. Native UI and QoL. Share one native attack-intent formatter across PvP modes. Preserve order (6×3, 6×2 + 8, or 6 + 8 + 6), with totals and an ordered native tooltip for long sequences. Reuse native icons and HUD components for opponent character, HP, act, floor, activity and lives.
 05. Comprehensive audit, debugging and packaging.
 06. Final user multiplayer testing and fixes. Team PvP is outside this roadmap.
+
+### Native combat migration
+Prefer native execution wrappers, card instances, pile ownership, target checks and lifecycle hooks. Keep the duel host responsible for alternating turns, private choices and ordered settlement of direct attacks. Audit actual result consumers individually where necessary. A result-dependent effect must use the native settled field its model reads. Admit a model only after representative validation. Preserve immediate independent effects and the existing Poison schedule throughout migration.
