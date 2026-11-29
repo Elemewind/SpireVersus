@@ -70,6 +70,11 @@ class Harness {
    var fx = (IDuelEffects)Activator.CreateInstance(type,new object[]{host,client,40});
    fx.BeginTurn(0);
    Console.WriteLine($"strength={fx.Strength(0)}, stars={fx.Stars(0)}");
+   var energy = (IDuelEnergy)fx;
+   int startingEnergy = energy.EnergyFor(0);
+   if (startingEnergy <= 0) throw new Exception("Empty native energy budget");
+   energy.SpendEnergy(0,1);
+   if (energy.EnergyFor(0) != startingEnergy-1) throw new Exception("Native cost was not paid");
    int hits=0;
    fx.PlayCard(0,DuelCard.TwinStrike,1,hit=>{Console.WriteLine("hit="+hit);hits++;});
    fx.PlayCard(0,DuelCard.Defend,0,hit=>throw new Exception());
@@ -212,7 +217,7 @@ class Harness {
        cases++;
    }
    Console.WriteLine($"{cases} base/upgraded checkpoint card cases passed.");
-   return hooks.Length==23 ? 0 : 1;
+   return hooks.Length==25 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }

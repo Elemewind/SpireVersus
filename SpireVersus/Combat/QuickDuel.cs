@@ -89,6 +89,12 @@ namespace SpireVersus.Combat
         Task<bool> StartCard(int seat, DuelCard kind, int index, int target, Action<int> queue);
     }
 
+    public interface IDuelEnergy
+    {
+        int EnergyFor(int seat);
+        void SpendEnergy(int seat,int amount);
+    }
+
     public interface IDuelPileResult { bool PlayedToDiscard { get; } }
 
     public interface IDuelCreatures
@@ -181,7 +187,8 @@ namespace SpireVersus.Combat
             if (recycle) decks[sourceSeat].Recycle(sourceCard,sourceIndex);
         }
         public int Winner => match.Winner;
-        public int Energy { get; private set; }
+        private int basicEnergy;
+        public int Energy => (effects as IDuelEnergy)?.EnergyFor(Active) ?? basicEnergy;
         public int Hp(int seat) => match.Health(seat);
         public int Block(int seat) => creatures?.Block(seat) ?? blocks[seat];
         public int Upgrade(int seat, int slot) => Card(seat,slot) == DuelCard.Empty ? 0 :
@@ -217,7 +224,7 @@ namespace SpireVersus.Combat
             decks[Active].DrawHand();
             creatures?.BeginTurn(Active);
             blocks[Active] = 0;
-            Energy = 3;
+            basicEnergy = 3;
             if(effects!=null) match.SyncActiveHp(effects.StartTurnHp(Active));
         }
 
@@ -259,6 +266,8 @@ namespace SpireVersus.Combat
                 int cost = roster?.EnergyCost(seat,index) ?? effects?.Cost(card) ?? (attacks ? strikeCost : defendCost);
                 if (effects != null && (roster?.StarCost(seat,index) ?? effects.StarCost(card)) > Stars(seat)) return false;
                 if (target != (attacks ? 1 - seat : seat) || cost > Energy) return false;
+                if (effects is IDuelEnergy resources) resources.SpendEnergy(seat,cost);
+                else basicEnergy -= cost;
                 decks[seat].Discard(slot, false);
                 if (effects != null)
                 {
@@ -286,7 +295,7 @@ namespace SpireVersus.Combat
                 else if (creatures != null) creatures.GainBlock(seat, defend);
                 else blocks[seat] += defend;
                 if (effects is not IDuelChoiceEffects && ((effects as IDuelPileResult)?.PlayedToDiscard ?? true)) decks[seat].Recycle(card,index);
-                Energy -= cost;
+
             }
             else return false;
             Sequence++;

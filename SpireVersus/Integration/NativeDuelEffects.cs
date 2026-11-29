@@ -28,7 +28,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly Player[] players;
@@ -129,6 +129,8 @@ namespace SpireVersus.Integration
             },nameof(PoisonDamage));
             Patch(typeof(PowerCmd),"Decrement",m=>true,nameof(Decrease));
             Patch(typeof(Cmd),"CustomScaledWait",m=>true,nameof(WaitDuringTick));
+            Patch(typeof(PlayerCmd), "GainEnergy", m => true, nameof(GainEnergy));
+            Patch(typeof(PlayerCmd), "LoseEnergy", m => true, nameof(LoseEnergy));
             Patch(typeof(PlayerCmd), "GainStars", m => true, nameof(GrantStars));
             Patch(typeof(CreatureCmd), "TriggerAnim", m => true, nameof(Animate));
         }
@@ -369,9 +371,28 @@ namespace SpireVersus.Integration
             type is TargetType.AnyEnemy or TargetType.AllEnemies or TargetType.RandomEnemy;
         public bool TargetsEnemy(DuelCard card) => TargetsOpponent(Model(card).TargetType);
         public int StarCost(DuelCard card) => Math.Max(0, Model(card).CanonicalStarCost);
+        public int EnergyFor(int actor) => players[actor].PlayerCombatState.Energy;
+        public void SpendEnergy(int actor,int amount) => players[actor].PlayerCombatState.LoseEnergy(amount);
+        private static bool GainEnergy(Player player, decimal amount, ref Task __result)
+        {
+            if (current == null) return true;
+            if (player != current.players[current.seat]) throw new InvalidOperationException("Wrong energy recipient.");
+            player.PlayerCombatState.GainEnergy(amount);
+            __result = Task.CompletedTask;
+            return false;
+        }
+        private static bool LoseEnergy(Player player, decimal amount, ref Task __result)
+        {
+            if (current == null) return true;
+            if (player != current.players[current.seat]) throw new InvalidOperationException("Wrong energy payer.");
+            player.PlayerCombatState.LoseEnergy(amount);
+            __result = Task.CompletedTask;
+            return false;
+        }
         public void BeginTurn(int actor)
         {
             var p = players[actor];
+            Within(actor, () => { p.PlayerCombatState.ResetEnergy(); return Task.CompletedTask; });
             p.Creature.LoseBlockInternal(p.Creature.Block);
             if (opened[actor]) return;
             opened[actor] = true;
