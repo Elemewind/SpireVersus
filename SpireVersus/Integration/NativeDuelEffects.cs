@@ -26,7 +26,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly Player[] players;
@@ -322,12 +322,16 @@ namespace SpireVersus.Integration
             InvokeCard(actor, card, target, queue);
         }
 
+        public bool PlayedToDiscard { get; private set; }
+        private static readonly MethodInfo ResultLocation = AccessTools.Method(typeof(CardModel), "GetResultLocationForCardPlay");
+
         private void InvokeCard(int actor, CardModel card, int target, Action<int> queue)
         {
             var p = players[actor];
             var play = new CardPlay { Card = card, Player = p, Target = players[target].Creature,
-                ResultPile = PileType.Discard, Resources = default, IsAutoPlay = false, PlayIndex = 0, PlayCount = 1 };
+                ResultPile = ((CardLocation)ResultLocation.Invoke(card, null)).pileType, Resources = default, IsAutoPlay = false, PlayIndex = 0, PlayCount = 1 };
             Within(actor, () => (Task)Play.Invoke(card, new object[] { choices, play }), queue);
+            PlayedToDiscard = play.ResultPile == PileType.Discard;
             p.PlayerCombatState.LoseStars(Math.Max(0, card.CanonicalStarCost));
         }
 

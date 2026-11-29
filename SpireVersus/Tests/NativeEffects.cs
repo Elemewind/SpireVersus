@@ -203,6 +203,8 @@ class Harness {
        var queued = new List<int>();
        int blockBefore = matrixFx.Block(0);
        deck.PlayCheckpointCard(0,i,hostile ? 1 : 0,queued.Add);
+       if (((IDuelPileResult)matrixFx).PlayedToDiscard == (matrix[i].Type == MegaCrit.Sts2.Core.Entities.Cards.CardType.Power))
+           throw new Exception($"Unexpected result pile for {id}");
        if (hostile != (queued.Count > 0) || queued.Any(hit => hit <= 0))
            throw new Exception($"Unexpected hit sequence for {id} upgrade {i%2}");
        if (id == DuelCard.Defend && matrixFx.Block(0)-blockBefore != matrix[i].DynamicVars.Block.BaseValue+1)

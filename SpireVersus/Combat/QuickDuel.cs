@@ -57,12 +57,14 @@ namespace SpireVersus.Combat
             }
         }
 
-        public void Discard(int slot)
+        public void Discard(int slot, bool recycle = true)
         {
-            if (Hand[slot] != DuelCard.Empty) discard.Add((Hand[slot], Indices[slot]));
+            if (recycle && Hand[slot] != DuelCard.Empty) discard.Add((Hand[slot], Indices[slot]));
             Hand[slot] = DuelCard.Empty;
         }
     }
+
+    public interface IDuelPileResult { bool PlayedToDiscard { get; } }
 
     public interface IDuelCreatures
     {
@@ -196,7 +198,7 @@ namespace SpireVersus.Combat
                 }
                 else if (creatures != null) creatures.GainBlock(seat, defend);
                 else blocks[seat] += defend;
-                decks[seat].Discard(slot);
+                decks[seat].Discard(slot, (effects as IDuelPileResult)?.PlayedToDiscard ?? true);
                 Energy -= cost;
             }
             else return false;

@@ -35,3 +35,17 @@ if ($s.Lives(1) -ne 2 -or $s.Act -ne 1 -or $s.Starter -ne 1) { throw 'Carryover'
 if (!$s.Ready(1,$true,$true) -or $s.Ready(1,$false,$false) -or !$s.Ready(1,$true,$false)) { throw 'Final agreement' }
 if (!$s.Finish(1,1,0) -or !$s.BothReady -or !$s.Finish(1,2,0) -or $s.Winner -ne 0 -or $s.Finish(1,3,0)) { throw 'Final showdown' }
 'Passed checkpoint readiness, mismatched act rules, duplicate result rejection, alternating starts and final elimination.'
+
+# A played power leaves circulation while another card can still be redrawn.
+$deckType = [SpireVersus.Combat.QuickDuel].Assembly.GetType('SpireVersus.Combat.DuelDeck')
+$deck = [Activator]::CreateInstance($deckType, @([Random]::new(17), $null, 0, $null))
+$deck.DrawHand()
+$deck.Discard(0, $false)
+foreach ($slot in 1..4) { $deck.Discard($slot) }
+$deck.DrawHand()
+foreach ($slot in 0..4) { $deck.Discard($slot, $false) }
+$deck.DrawHand()
+if (@($deck.Hand | Where-Object { $_ -ne [SpireVersus.Combat.DuelCard]::Empty }).Count -ne 4) {
+    throw 'Cards removed from combat returned to the draw pool.'
+}
+'Passed played-card removal across reshuffles.'
