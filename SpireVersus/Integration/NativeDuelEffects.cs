@@ -26,7 +26,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly Player[] players;
@@ -115,6 +115,7 @@ namespace SpireVersus.Integration
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(NativeDuelEffects), callback));
             }
             Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
+            Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
             Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
             Patch(typeof(CreatureCmd), "GainBlock", m => m.GetParameters().Length == 5, nameof(GrantBlock));
             Patch(typeof(PowerCmd), "Apply", m => !m.IsGenericMethod, nameof(ApplyPower));
@@ -149,6 +150,26 @@ namespace SpireVersus.Integration
         {
             if (current == null || !ReferenceEquals(combatState, current.combat)) return true;
             __result = combatState.IterateHookListeners();
+            return false;
+        }
+
+        private Action<int,int,Action<DuelCard,int>> draw;
+        public void BindDraw(Action<int,int,Action<DuelCard,int>> handler) => draw = handler;
+
+        private static bool Draw(Player player, decimal count, ref Task<IEnumerable<CardModel>> __result)
+        {
+            var d = current;
+            if (d == null) return true;
+            if (d.draw == null || d.players[d.seat] != player)
+                throw new InvalidOperationException("Draw outside the active duel hand.");
+            var cards = new List<CardModel>();
+            d.draw(d.seat, (int)Math.Clamp(count, 0m, 5m), (id,index) =>
+            {
+                var card = index >= 0 ? player.Deck.Cards[index] : Model(id).ToMutable();
+                if (index < 0) card.Owner = player;
+                cards.Add(card);
+            });
+            __result = Task.FromResult<IEnumerable<CardModel>>(cards);
             return false;
         }
 

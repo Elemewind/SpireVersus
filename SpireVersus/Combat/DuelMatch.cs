@@ -56,10 +56,12 @@ namespace SpireVersus.Combat
                 throw new InvalidOperationException("Inactive player or stale action.");
         }
 
-        public void QueueHit(int player, long revision, int amount)
+        public void QueueHit(int player, long revision, int amount) => QueueHit(player, revision, amount, null);
+
+        public void QueueHit(int player, long revision, int amount, Action<int> resolved)
         {
             CheckTurn(player, revision);
-            incoming[1 - player].Enqueue((ulong)player, amount);
+            incoming[1 - player].Enqueue((ulong)player, amount, resolved);
             Revision++;
         }
 
@@ -84,7 +86,9 @@ namespace SpireVersus.Combat
             while (queue.Count > 0)
             {
                 var hit = queue.TakeNext();
+                int before = health[player];
                 health[player] = resolveHp(hit);
+                hit.Resolved?.Invoke(Math.Max(0, before - health[player]));
                 if (health[player] == 0)
                 {
                     FinishDefeat(player);

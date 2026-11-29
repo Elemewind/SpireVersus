@@ -57,3 +57,14 @@ $deck.Discard(1, $false)
 if ($deck.DrawCards(2) -ne 2 -or $deck.Hand[0] -ne $first -or $deck.Hand[1] -eq 0) { throw 'Partial hand overwritten or skipped' }
 if ($deck.DrawCards(0) -ne 0 -or $deck.DrawCards(8) -ne 2 -or $deck.DrawCards(1) -ne 0) { throw 'Draw cap' }
 'Passed partial draws, occupied slot preservation and hand capacity.'
+
+$m = [SpireVersus.Combat.DuelMatch]::new(1,0)
+$m.BeginCheckpoint(5,5,5,5,$false)
+$results = [Collections.Generic.List[int]]::new()
+$callback = [Action[int]]{param($lost) $results.Add($lost)}
+foreach ($amount in 2,6,1) { $m.QueueHit(0,$m.Revision,$amount,$callback) }
+$m.EndTurn(0,$m.Revision,0)
+if ($results.Count) { throw 'Early hit result' }
+$m.EndTurn(1,$m.Revision,2)
+if (($results -join ',') -ne '0,5') { throw 'Incorrect blocked, lethal or cancelled hit result' }
+'Passed ordered callbacks for blocked and lethal hits.'

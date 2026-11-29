@@ -10,10 +10,10 @@ namespace SpireVersus.Combat
 
         public int Count => pending.Count;
 
-        public void Enqueue(ulong attackerId, int amount)
+        public void Enqueue(ulong attackerId, int amount, Action<int> resolved = null)
         {
             if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));
-            pending.Enqueue(new IncomingHit(attackerId, amount));
+            pending.Enqueue(new IncomingHit(attackerId, amount, resolved));
         }
 
         // Consume one hit so the caller can handle reactions or lethal damage
@@ -28,8 +28,11 @@ namespace SpireVersus.Combat
         public ulong AttackerId { get; }
         public int Amount { get; }
 
-        internal IncomingHit(ulong attackerId, int amount)
+        internal Action<int> Resolved { get; }
+
+        internal IncomingHit(ulong attackerId, int amount, Action<int> resolved)
         {
+            Resolved = resolved;
             AttackerId = attackerId;
             Amount = amount;
         }

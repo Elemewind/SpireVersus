@@ -38,7 +38,9 @@ namespace SpireVersus.Combat
 
         public void DrawHand() => DrawCards(Hand.Length);
 
-        public int DrawCards(int count)
+        public int DrawCards(int count) => DrawCards(count, null);
+
+        internal int DrawCards(int count, Action<DuelCard,int> received)
         {
             int drawn = 0;
             for (int i = 0; i < Hand.Length && drawn < count; i++)
@@ -58,16 +60,24 @@ namespace SpireVersus.Combat
                 if (last < 0) break;
                 (Hand[i], Indices[i]) = draw[last];
                 draw.RemoveAt(last);
+                received?.Invoke(Hand[i], Indices[i]);
                 drawn++;
             }
             return drawn;
         }
+
+        public void Recycle(DuelCard card, int index) => discard.Add((card,index));
 
         public void Discard(int slot, bool recycle = true)
         {
             if (recycle && Hand[slot] != DuelCard.Empty) discard.Add((Hand[slot], Indices[slot]));
             Hand[slot] = DuelCard.Empty;
         }
+    }
+
+    public interface IDuelDrawEffects
+    {
+        void BindDraw(Action<int,int,Action<DuelCard,int>> draw);
     }
 
     public interface IDuelPileResult { bool PlayedToDiscard { get; } }
@@ -146,6 +156,8 @@ namespace SpireVersus.Combat
             int a = roster?.MaxHp(0) ?? hp, b = roster?.MaxHp(1) ?? hp;
             match.BeginCheckpoint(a, a, b, b, true);
             decks = new[] { new DuelDeck(random, effects, 0, roster), new DuelDeck(random, effects, 1, roster) };
+            if (effects is IDuelDrawEffects drawing)
+                drawing.BindDraw((actor,count,received) => decks[actor].DrawCards(count,received));
             BeginTurn();
         }
 
@@ -187,6 +199,7 @@ namespace SpireVersus.Combat
                 int cost = roster?.EnergyCost(seat,index) ?? effects?.Cost(card) ?? (attacks ? strikeCost : defendCost);
                 if (effects != null && (roster?.StarCost(seat,index) ?? effects.StarCost(card)) > Stars(seat)) return false;
                 if (target != (attacks ? 1 - seat : seat) || cost > Energy) return false;
+                decks[seat].Discard(slot, false);
                 if (effects != null)
                 {
                     void Queue(int amount)
@@ -204,7 +217,7 @@ namespace SpireVersus.Combat
                 }
                 else if (creatures != null) creatures.GainBlock(seat, defend);
                 else blocks[seat] += defend;
-                decks[seat].Discard(slot, (effects as IDuelPileResult)?.PlayedToDiscard ?? true);
+                if ((effects as IDuelPileResult)?.PlayedToDiscard ?? true) decks[seat].Recycle(card,index);
                 Energy -= cost;
             }
             else return false;
