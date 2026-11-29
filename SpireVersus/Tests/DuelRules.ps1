@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-Add-Type -Path (Get-ChildItem "$PSScriptRoot/../Combat/*.cs").FullName
+Add-Type -Path (@((Get-ChildItem "$PSScriptRoot/../Combat/*.cs").FullName) + "$PSScriptRoot/ChoiceFixture.cs")
 $m = [SpireVersus.Combat.DuelMatch]::new(3, 0)
 $m.BeginCheckpoint(5, 20, 7, 20, $false)
 $initial = $m.Revision
@@ -84,3 +84,11 @@ $a = $m.QueueHitResult(0,$m.Revision,1)
 $m.Abort()
 if (!$a.IsCanceled -or $m.InDuel) { throw 'Abandoned result left pending' }
 'Passed deferred result handoff, lethal cancellation and abort.'
+
+$fx = [ChoiceFixture]::new()
+$g = [SpireVersus.Combat.QuickDuel]::new([Random]::new(3),0,40,6,5,1,1,$fx,$null)
+if (!$g.Apply(0,0,'Play',0,0) -or $g.ChoiceMask(1) -ne 0 -or $g.ChoiceMask(0) -ne 2 -or $g.Energy -ne 2) { throw 'Private suspended play' }
+if ($g.Apply(0,1,'EndTurn',0,0) -or $g.Apply(1,1,'Choose',1,1) -or $g.Apply(0,1,'Choose',2,0)) { throw 'Invalid choice accepted' }
+if (!$g.Apply(0,1,'Choose',1,0) -or $g.Apply(0,1,'Choose',1,0) -or $fx.Resumed -ne 1 -or $g.ChoiceMask(0) -ne 0) { throw 'Choice replay' }
+if (!$g.Apply(0,2,'EndTurn',0,0)) { throw 'Choice blocked handoff' }
+'Passed private choice ownership, stale submission, destination completion and handoff.'

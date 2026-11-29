@@ -39,6 +39,7 @@ namespace SpireVersus.Network
         // Five four-bit identifiers, only for the recipient's hand.
         public ulong Hand;
         public uint Upgrades;
+        public byte ChoiceMask;
         public int Upgrade(int slot) => (int)((Upgrades >> (slot*4)) & 15);
         public DuelCard Card(int slot) => (DuelCard)((Hand >> (8 * slot)) & 255);
         public bool ShouldBroadcast => false;
@@ -51,7 +52,7 @@ namespace SpireVersus.Network
             w.WriteInt(Hp); w.WriteInt(OpponentHp); w.WriteInt(Block); w.WriteInt(OpponentBlock);
             w.WriteInt(Incoming); w.WriteInt(Outgoing); w.WriteInt(Energy);
             w.WriteBool(Potion); w.WriteInt(Stars); w.WriteInt(Strength); w.WriteInt(Poison); w.WriteInt(OpponentPoison);
-            w.WriteByte((byte)Played); w.WriteInt(Actor); w.WriteULong(Hand); w.WriteUInt(Upgrades);
+            w.WriteByte((byte)Played); w.WriteInt(Actor); w.WriteULong(Hand); w.WriteUInt(Upgrades); w.WriteByte(ChoiceMask);
         }
         public void Deserialize(PacketReader r)
         {
@@ -59,7 +60,7 @@ namespace SpireVersus.Network
             Hp = r.ReadInt(); OpponentHp = r.ReadInt(); Block = r.ReadInt(); OpponentBlock = r.ReadInt();
             Incoming = r.ReadInt(); Outgoing = r.ReadInt(); Energy = r.ReadInt();
             Potion = r.ReadBool(); Stars = r.ReadInt(); Strength = r.ReadInt(); Poison = r.ReadInt(); OpponentPoison = r.ReadInt();
-            Played = (DuelCard)r.ReadByte(); Actor = r.ReadInt(); Hand = r.ReadULong(); Upgrades = r.ReadUInt();
+            Played = (DuelCard)r.ReadByte(); Actor = r.ReadInt(); Hand = r.ReadULong(); Upgrades = r.ReadUInt(); ChoiceMask = r.ReadByte();
         }
     }
 }

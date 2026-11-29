@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 using HarmonyLib;
+using System.Threading;
+using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Commands.Builders;
@@ -26,7 +28,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly Player[] players;
@@ -115,6 +117,7 @@ namespace SpireVersus.Integration
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(NativeDuelEffects), callback));
             }
             Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
+            Patch(typeof(CardSelectCmd), "FromHand", m => m.GetParameters().Length == 5, nameof(FromHand));
             Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
             Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
             Patch(typeof(CreatureCmd), "GainBlock", m => m.GetParameters().Length == 5, nameof(GrantBlock));
@@ -128,6 +131,96 @@ namespace SpireVersus.Integration
             Patch(typeof(Cmd),"CustomScaledWait",m=>true,nameof(WaitDuringTick));
             Patch(typeof(PlayerCmd), "GainStars", m => true, nameof(GrantStars));
             Patch(typeof(CreatureCmd), "TriggerAnim", m => true, nameof(Animate));
+        }
+
+        private sealed class PlayContext : SynchronizationContext
+        {
+            private readonly Queue<Action> pending = new();
+            private readonly int owner = Environment.CurrentManagedThreadId;
+            private bool cancelled;
+            public override void Post(SendOrPostCallback callback, object state)
+            {
+                lock (pending) if (!cancelled) pending.Enqueue(() => callback(state));
+            }
+            public void Cancel() { lock (pending) { cancelled = true; pending.Clear(); } }
+            public void Drain()
+            {
+                if (owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong duel thread.");
+                while (true)
+                {
+                    Action next;
+                    lock (pending) if (!pending.TryDequeue(out next)) return;
+                    next();
+                }
+            }
+        }
+
+        private PlayContext playContext;
+        private Func<int,int,DuelCard> cardAt;
+        private Func<int,int,int> indexAt;
+        private Func<int,int,Task<int>> select;
+        private Action<int> playQueue;
+        private int playSeat;
+
+        public void BindChoices(Func<int,int,DuelCard> cards, Func<int,int,int> indices, Func<int,int,Task<int>> choose)
+        { cardAt = cards; indexAt = indices; select = choose; }
+
+        private static bool FromHand(Player player, CardSelectorPrefs prefs, Func<CardModel,bool> filter,
+            ref Task<IEnumerable<CardModel>> __result)
+        {
+            var d = current;
+            if (d == null) return true;
+            if (player != d.players[d.seat] || d.select == null || prefs.MinSelect != 1 ||
+                prefs.MaxSelect != 1 || prefs.Cancelable || !d.checkpoint)
+                throw new NotSupportedException("Unsupported duel hand selection.");
+            int mask = 0;
+            var options = new CardModel[5];
+            for (int slot = 0; slot < options.Length; slot++)
+            {
+                if (d.cardAt(d.seat,slot) == DuelCard.Empty) continue;
+                var candidate = player.Deck.Cards[d.indexAt(d.seat,slot)];
+                if (filter != null && !filter(candidate)) continue;
+                options[slot] = candidate;
+                mask |= 1 << slot;
+            }
+            async Task<IEnumerable<CardModel>> Choose() => new[]{ options[await d.select(d.seat,mask)] };
+            __result = mask == 0 ? Task.FromResult<IEnumerable<CardModel>>(Array.Empty<CardModel>()) : Choose();
+            return false;
+        }
+
+        private void RunPlay(Action action)
+        {
+            var previous = SynchronizationContext.Current;
+            if (current != null) throw new InvalidOperationException("Nested duel play.");
+            current = this;
+            seat = playSeat;
+            damage = playQueue;
+            SynchronizationContext.SetSynchronizationContext(playContext);
+            try { action(); }
+            finally { SynchronizationContext.SetSynchronizationContext(previous); current = null; damage = null; }
+        }
+        public void PumpPlay() => RunPlay(playContext.Drain);
+        public void CancelPlay() { playContext?.Cancel(); playQueue = null; }
+
+        public Task<bool> StartCard(int actor, DuelCard kind, int index, int target, Action<int> queue)
+        {
+            var p = players[actor];
+            var card = index >= 0 ? p.Deck.Cards[index] : Model(kind).ToMutable();
+            if (index < 0) card.Owner = p;
+            var play = CreatePlay(p,card,target);
+            playContext?.Cancel();
+            playContext = new PlayContext();
+            playQueue = queue;
+            playSeat = actor;
+            async Task<bool> Execute()
+            {
+                p.PlayerCombatState.LoseStars(Math.Max(0,card.CanonicalStarCost));
+                await (Task)Play.Invoke(card,new object[]{choices,play});
+                return play.ResultPile == PileType.Discard;
+            }
+            Task<bool> result = null;
+            RunPlay(() => result = Execute());
+            return result;
         }
 
         private void Within(int actor, Func<Task> effect, Action<int> queue = null)
@@ -346,11 +439,12 @@ namespace SpireVersus.Integration
         public bool PlayedToDiscard { get; private set; }
         private static readonly MethodInfo ResultLocation = AccessTools.Method(typeof(CardModel), "GetResultLocationForCardPlay");
 
+        private CardPlay CreatePlay(Player p, CardModel card, int target) => new CardPlay { Card = card, Player = p, Target = players[target].Creature,
+                ResultPile = ((CardLocation)ResultLocation.Invoke(card, null)).pileType, Resources = default, IsAutoPlay = false, PlayIndex = 0, PlayCount = 1 };
         private void InvokeCard(int actor, CardModel card, int target, Action<int> queue)
         {
             var p = players[actor];
-            var play = new CardPlay { Card = card, Player = p, Target = players[target].Creature,
-                ResultPile = ((CardLocation)ResultLocation.Invoke(card, null)).pileType, Resources = default, IsAutoPlay = false, PlayIndex = 0, PlayCount = 1 };
+            var play = CreatePlay(p,card,target);
             Within(actor, () => (Task)Play.Invoke(card, new object[] { choices, play }), queue);
             PlayedToDiscard = play.ResultPile == PileType.Discard;
             p.PlayerCombatState.LoseStars(Math.Max(0, card.CanonicalStarCost));

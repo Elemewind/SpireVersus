@@ -133,6 +133,7 @@ namespace SpireVersus.Integration
         private void Choose(int slot)
         {
             if (!link.Started || link.View.Active != link.Seat || link.View.Winner >= 0) return;
+            if (link.View.ChoiceMask != 0) { link.Submit(DuelMove.Choose,(byte)slot,(byte)link.Seat); return; }
             var id = link.View.Card(slot);
             if (id == DuelCard.Empty) return;
             if (!NativeDuelEffects.TargetsOpponent(Model(id).TargetType))
@@ -183,7 +184,7 @@ namespace SpireVersus.Integration
                 intent.UpdateIntent(display, Array.Empty<Creature>(), previewOwner);
             }
             status.Text = !link.Started ? "Waiting for opponent to choose Quick Duel" :
-                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent’s turn"))}   ·   Energy {v.Energy}   Stars {v.Stars}   Strength {v.Strength}\n" +
+                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent's turn"))}   �   Energy {v.Energy}   Stars {v.Stars}   Strength {v.Strength}\n" +
                 $"You   {v.Hp} HP   {v.Block} Block   {v.Incoming} incoming\nOpponent   {v.OpponentHp} HP   {v.OpponentBlock} Block   {v.Outgoing} incoming";
             for (int i = 0; i < slots.Length; i++)
             {
@@ -196,9 +197,10 @@ namespace SpireVersus.Integration
                     shown[i] = id;
                 }
                 var model = cards[i]?.Model;
-                slots[i].Disabled = !turn || model == null ||
+                slots[i].Disabled = v.ChoiceMask != 0 ? (v.ChoiceMask & (1 << i)) == 0 : !turn || model == null ||
                     v.Energy < model.EnergyCost.Canonical || v.Stars < model.CanonicalStarCost;
             }
+            if (v.ChoiceMask != 0) status.Text = "Choose a card from your hand";
             if (lastCard != null) { NodePool.Free(lastCard); lastCard = null; }
             if (v.Played != DuelCard.Empty)
             {

@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace SpireVersus.Combat
 {
     public enum DuelCard : byte { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars, StrikeSilent, DefendSilent, StrikeDefect, DefendDefect, StrikeRegent, DefendRegent, StrikeNecrobinder, DefendNecrobinder, StrikeFool, DefendFool, PoisonedStab, IronWave, SwordBoomerang, Footwork, Inflame }
-    public enum DuelMove : byte { Join, Play, EndTurn, Leave, Potion }
+    public enum DuelMove : byte { Join, Play, EndTurn, Leave, Potion, Choose }
 
     // Host-owned private deck for a predefined Quick Duel loadout.
     internal sealed class DuelDeck
@@ -80,6 +81,14 @@ namespace SpireVersus.Combat
         void BindDraw(Action<int,int,Action<DuelCard,int>> draw);
     }
 
+    public interface IDuelChoiceEffects
+    {
+        void BindChoices(Func<int,int,DuelCard> cardAt, Func<int,int,int> indexAt, Func<int,int,Task<int>> select);
+        void PumpPlay();
+        void CancelPlay();
+        Task<bool> StartCard(int seat, DuelCard kind, int index, int target, Action<int> queue);
+    }
+
     public interface IDuelPileResult { bool PlayedToDiscard { get; } }
 
     public interface IDuelCreatures
@@ -131,7 +140,46 @@ namespace SpireVersus.Combat
         public int Strength(int seat) => effects?.Strength(seat) ?? 0;
         public uint Sequence { get; private set; }
         public int Active => match.Active;
-        internal void Abort() => match.Abort();
+        private TaskCompletionSource<int> choice;
+        private int choiceSeat, choiceMask;
+        private Task<bool> play;
+        private int sourceSeat, sourceIndex;
+        private DuelCard sourceCard;
+        public int ChoiceMask(int seat) => choice != null && choiceSeat == seat ? choiceMask : 0;
+
+        internal void Abort()
+        {
+            match.Abort();
+            (effects as IDuelChoiceEffects)?.CancelPlay();
+            choice?.TrySetCanceled();
+            choice = null;
+            play = null;
+        }
+
+        private Task<int> SelectSlot(int seat, int mask)
+        {
+            if (choice != null || seat != Active || mask <= 0 || (mask & ~31) != 0)
+                throw new InvalidOperationException("Invalid duel choice.");
+            choiceSeat = seat;
+            choiceMask = mask;
+            choice = new TaskCompletionSource<int>();
+            return choice.Task;
+        }
+
+        private void FinishPlay()
+        {
+            if (play == null) return;
+            ((IDuelChoiceEffects)effects).PumpPlay();
+            if (!play.IsCompleted)
+            {
+                if (choice != null) return;
+                Abort();
+                throw new InvalidOperationException("Unrecognized duel suspension.");
+            }
+            bool recycle = play.GetAwaiter().GetResult();
+            play = null;
+            if (recycle) decks[sourceSeat].Recycle(sourceCard,sourceIndex);
+        }
         public int Winner => match.Winner;
         public int Energy { get; private set; }
         public int Hp(int seat) => match.Health(seat);
@@ -159,6 +207,8 @@ namespace SpireVersus.Combat
             decks = new[] { new DuelDeck(random, effects, 0, roster), new DuelDeck(random, effects, 1, roster) };
             if (effects is IDuelDrawEffects drawing)
                 drawing.BindDraw((actor,count,received) => decks[actor].DrawCards(count,received));
+            if (effects is IDuelChoiceEffects selecting)
+                selecting.BindChoices(Card,(actor,slot) => decks[actor].Indices[slot],SelectSlot);
             BeginTurn();
         }
 
@@ -173,8 +223,17 @@ namespace SpireVersus.Combat
 
         public bool Apply(int seat, uint sequence, DuelMove move, int slot, int target)
         {
-            if (Winner >= 0 || seat != Active || sequence != Sequence) return false;
-            if (move == DuelMove.EndTurn)
+            if (!match.InDuel || Winner >= 0 || seat != Active || sequence != Sequence) return false;
+            if (choice != null)
+            {
+                if (move != DuelMove.Choose || seat != choiceSeat || (uint)slot >= 5 ||
+                    (choiceMask & (1 << slot)) == 0 || target != seat) return false;
+                var pending = choice;
+                choice = null;
+                pending.SetResult(slot);
+                FinishPlay();
+            }
+            else if (move == DuelMove.EndTurn)
             {
                 for (int i = 0; i < 5; i++) decks[seat].Discard(i);
                 if (creatures == null)
@@ -208,7 +267,15 @@ namespace SpireVersus.Combat
                         match.QueueHit(seat, match.Revision, amount);
                         intentions[1 - seat] += amount;
                     }
-                    if (roster == null) effects.PlayCard(seat, card, target, Queue);
+                    if (effects is IDuelChoiceEffects selecting)
+                    {
+                        sourceSeat = seat;
+                        sourceIndex = index;
+                        sourceCard = card;
+                        play = selecting.StartCard(seat,card,index,target,Queue);
+                        FinishPlay();
+                    }
+                    else if (roster == null) effects.PlayCard(seat, card, target, Queue);
                     else roster.PlayCheckpointCard(seat, index, target, Queue);
                 }
                 else if (attacks)
@@ -218,7 +285,7 @@ namespace SpireVersus.Combat
                 }
                 else if (creatures != null) creatures.GainBlock(seat, defend);
                 else blocks[seat] += defend;
-                if ((effects as IDuelPileResult)?.PlayedToDiscard ?? true) decks[seat].Recycle(card,index);
+                if (effects is not IDuelChoiceEffects && ((effects as IDuelPileResult)?.PlayedToDiscard ?? true)) decks[seat].Recycle(card,index);
                 Energy -= cost;
             }
             else return false;
