@@ -1,0 +1,186 @@
+using System;
+using System.Linq;
+using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
+using Godot;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.MonsterMoves.Intents;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Entities.UI;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
+using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Pooling;
+using SpireVersus.Combat;
+using SpireVersus.Network;
+
+namespace SpireVersus.Integration
+{
+    // The lobby continues pumping its native service while this duel is open.
+    internal sealed class QuickDuelPanel : IDisposable
+    {
+        public event Action CloseRequested;
+        private readonly Control root;
+        private readonly DuelLink link;
+        private readonly Label status;
+        private readonly NIntent intent;
+        // Presentation-only owner for native intent preview outside a PvE room.
+        private readonly Creature previewOwner = new Creature((Player)null, 40, 40);
+        private readonly NPopupYesNoButton aim, end;
+        private readonly Button[] slots = new Button[5];
+        private readonly NCard[] cards = new NCard[5];
+        private readonly DuelCard[] shown = new DuelCard[5];
+        private NCard lastCard;
+        private int selected = -1;
+        private const string ButtonScene = "res://scenes/ui/abandon_run_yes_button.tscn";
+
+        private static CardModel Model(DuelCard id) => id == DuelCard.Strike
+            ? ModelDb.Card<StrikeIronclad>() : ModelDb.Card<DefendIronclad>();
+
+        public static QuickDuel NewMatch(StartRunLobby lobby)
+        {
+            var attack = Model(DuelCard.Strike);
+            var guard = Model(DuelCard.Defend);
+            if (attack.TargetType != TargetType.AnyEnemy || guard.TargetType != TargetType.Self)
+                throw new InvalidOperationException("Starter card targeting changed.");
+            var rng = new Random(System.Security.Cryptography.RandomNumberGenerator.GetInt32(int.MaxValue));
+            var players = lobby.GeneratePlayers(rng.Next().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var bodies = new DuelCreatures(players.Single(p => p.NetId == lobby.NetService.NetId),
+                players.Single(p => p.NetId != lobby.NetService.NetId), 40, attack.DynamicVars.Damage.Props);
+            return new QuickDuel(rng, rng.Next(2), 40, (int)attack.DynamicVars.Damage.BaseValue,
+                (int)guard.DynamicVars.Block.BaseValue, attack.EnergyCost.Canonical, guard.EnergyCost.Canonical, bodies);
+        }
+
+        public QuickDuelPanel(Control screen, DuelLink link, Label template)
+        {
+            this.link = link;
+            root = new ColorRect { Color = new Color(0.07f, 0.06f, 0.05f, 0.97f) };
+            screen.AddChild(root);
+            root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+            status = (Label)template.Duplicate(0);
+            root.AddChild(status);
+            Place(status, 0.5f, 0.15f, 850, 145);
+            status.HorizontalAlignment = HorizontalAlignment.Center;
+            status.MouseFilter = Control.MouseFilterEnum.Ignore;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                int slot = i;
+                var holder = new Button { Flat = true, FocusMode = Control.FocusModeEnum.All };
+                root.AddChild(holder);
+                Place(holder, 0.19f + i * 0.155f, 0.68f, 190, 265);
+                holder.Pressed += () => Choose(slot);
+                slots[i] = holder;
+            }
+            intent = NIntent.Create(0);
+            root.AddChild(intent);
+            intent.MouseFilter = Control.MouseFilterEnum.Ignore;
+            intent.Visible = false;
+            aim = ActionButton(0.5f, 0.4f, () =>
+            {
+                if (selected >= 0) link.Submit(DuelMove.Play, (byte)selected, (byte)(1 - link.Seat));
+            });
+            aim.SetText("Opponent");
+            end = ActionButton(0.83f, 0.91f, () => link.Submit(DuelMove.EndTurn, 0, 0));
+            end.SetText("End Turn");
+            var leave = ActionButton(0.14f, 0.91f, () => CloseRequested?.Invoke());
+            leave.SetText("Leave");
+            link.Changed += Render;
+            Render();
+        }
+
+        private static void Place(Control c, float x, float y, int width, int height)
+        {
+            c.AnchorLeft = c.AnchorRight = x; c.AnchorTop = c.AnchorBottom = y;
+            c.OffsetLeft = -width / 2; c.OffsetRight = width / 2;
+            c.OffsetTop = -height / 2; c.OffsetBottom = height / 2;
+        }
+
+        private NPopupYesNoButton ActionButton(float x, float y, Action action)
+        {
+            var b = GD.Load<PackedScene>(ButtonScene).Instantiate<NPopupYesNoButton>();
+            root.AddChild(b);
+            Place(b, x, y, 160, 72);
+            b.DisconnectHotkeys();
+            b.Released += _ => action();
+            return b;
+        }
+
+        private void Choose(int slot)
+        {
+            if (!link.Started || link.View.Active != link.Seat || link.View.Winner >= 0) return;
+            if (link.View.Card(slot) == DuelCard.Defend)
+                link.Submit(DuelMove.Play, (byte)slot, (byte)link.Seat);
+            else if (link.View.Card(slot) == DuelCard.Strike)
+            {
+                selected = slot;
+                aim.SetEnabled(true);
+                aim.GrabFocus();
+            }
+        }
+
+        private static NCard RenderCard(Control parent, DuelCard id, float scale)
+        {
+            var card = NCard.Create(Model(id).ToMutable(), ModelVisibility.Visible);
+            parent.AddChild(card);
+            card.Position = parent.Size / 2;
+            card.Scale = Vector2.One * scale;
+            card.MouseFilter = Control.MouseFilterEnum.Ignore;
+            foreach (var child in card.FindChildren("*", "Control", true, false))
+                ((Control)child).MouseFilter = Control.MouseFilterEnum.Ignore;
+            card.UpdateVisuals(PileType.None, CardPreviewMode.None);
+            return card;
+        }
+
+        private void Render()
+        {
+            selected = -1;
+            aim.SetEnabled(false);
+            var v = link.View;
+            bool turn = link.Started && v.Winner < 0 && v.Active == link.Seat;
+            end.SetEnabled(turn);
+            intent.Visible = link.Started && v.Winner < 0 && v.Incoming > 0;
+            if (intent.Visible)
+            {
+                int perHit = (int)Model(DuelCard.Strike).DynamicVars.Damage.BaseValue;
+                int hits = v.Incoming / perHit;
+                AbstractIntent display = hits > 1 ? new MultiAttackIntent(perHit, hits) : new SingleAttackIntent(perHit);
+                intent.Position = root.Size * new Vector2(0.68f, 0.37f);
+                intent.UpdateIntent(display, Array.Empty<Creature>(), previewOwner);
+            }
+            status.Text = !link.Started ? "Waiting for opponent to choose Quick Duel" :
+                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent's turn"))}   �   Energy {v.Energy}\n" +
+                $"You   {v.Hp} HP   {v.Block} Block   {v.Incoming} incoming\nOpponent   {v.OpponentHp} HP   {v.OpponentBlock} Block   {v.Outgoing} incoming";
+            for (int i = 0; i < slots.Length; i++)
+            {
+                DuelCard id = link.Started ? v.Card(i) : DuelCard.Empty;
+                slots[i].Disabled = !turn || id == DuelCard.Empty || v.Energy < 1;
+                if (id == shown[i]) continue;
+                if (cards[i] != null) NodePool.Free(cards[i]);
+                cards[i] = id == DuelCard.Empty ? null : RenderCard(slots[i], id, 0.65f);
+                shown[i] = id;
+            }
+            if (lastCard != null) { NodePool.Free(lastCard); lastCard = null; }
+            if (v.Played != DuelCard.Empty)
+            {
+                lastCard = RenderCard(root, v.Played, 0.48f);
+                lastCard.Position = root.Size * new Vector2(0.24f, 0.32f);
+                lastCard.Modulate = new Color(1,1,1,0);
+                lastCard.CreateTween().TweenProperty(lastCard, "modulate:a", 1f, 0.18);
+            }
+        }
+
+        public void Dispose()
+        {
+            link.Changed -= Render;
+            if (!GodotObject.IsInstanceValid(root)) return;
+            foreach (var card in cards) if (GodotObject.IsInstanceValid(card)) NodePool.Free(card);
+            if (GodotObject.IsInstanceValid(lastCard)) NodePool.Free(lastCard);
+            root.QueueFree();
+        }
+    }
+}
+
+
+

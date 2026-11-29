@@ -66,16 +66,25 @@ namespace SpireVersus.Combat
         // Pure rules for basic attacks. The native adapter must supply actual Block.
         public void EndTurn(int player, long revision, int block)
         {
-            CheckTurn(player, revision);
             if (block < 0) throw new ArgumentOutOfRangeException(nameof(block));
+            EndTurn(player, revision, hit =>
+            {
+                int absorbed = hit.AbsorbedBy(block);
+                block -= absorbed;
+                return Math.Max(0, health[player] - (hit.Amount - absorbed));
+            });
+        }
+
+        public void EndTurn(int player, long revision, Func<IncomingHit, int> resolveHp)
+        {
+            CheckTurn(player, revision);
+            if (resolveHp == null) throw new ArgumentNullException(nameof(resolveHp));
             Revision++;
             var queue = incoming[player];
             while (queue.Count > 0)
             {
                 var hit = queue.TakeNext();
-                int absorbed = hit.AbsorbedBy(block);
-                block -= absorbed;
-                health[player] = Math.Max(0, health[player] - (hit.Amount - absorbed));
+                health[player] = resolveHp(hit);
                 if (health[player] == 0)
                 {
                     FinishDefeat(player);
@@ -98,3 +107,4 @@ namespace SpireVersus.Combat
         }
     }
 }
+

@@ -27,6 +27,9 @@ namespace SpireVersus.Integration
         private static StartRunLobby lobby;
         private static NPopupYesNoButton button;
         private static RaceAgreement agreement;
+        private static NPopupYesNoButton duelButton;
+        private static DuelLink duel;
+        private static QuickDuelPanel duelPanel;
         private static INetGameService service;
         private static ulong opponent;
         private static RunState run;
@@ -81,11 +84,53 @@ namespace SpireVersus.Integration
             button.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom, Control.LayoutPresetMode.KeepSize);
             button.Position -= new Vector2(0, 108);
             button.Released += _ => OptIn();
+            duelButton = GD.Load<PackedScene>(ButtonScene).Instantiate<NPopupYesNoButton>();
+            var quick = duelButton;
+            quick.Ready += () => { quick.DisconnectHotkeys(); quick.SetText("Quick Duel"); };
+            __instance.AddChild(quick);
+            quick.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom, Control.LayoutPresetMode.KeepSize);
+            quick.Position -= new Vector2(-225,108);
+            quick.Released += _ => ToggleDuel(__instance);
+        }
+
+        private static void ToggleDuel(Control screen)
+        {
+            if (duel != null) { LeaveDuel(); return; }
+            if (lobby == null || agreement != null || lobby.Players.Count != 2 ||
+                lobby.Players.Any(p => p.isReady)) return;
+            var net = lobby.NetService;
+            opponent = lobby.Players.Single(p => p.id != net.NetId).id;
+            ulong nonce;
+            do { nonce = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)); } while (nonce == 0);
+            duel = new DuelLink(net, opponent, nonce, net.Type == NetGameType.Host ? QuickDuelPanel.NewMatch(lobby) : null);
+            try
+            {
+                duelPanel = new QuickDuelPanel(screen, duel, button.GetNode<Label>("Visuals/Label"));
+                duelPanel.CloseRequested += LeaveDuel;
+                duel.PeerLeft += CloseDuel;
+                duel.Join();
+                retry = 1;
+            }
+            catch { CloseDuel(); throw; }
+        }
+
+        private static void LeaveDuel()
+        {
+            try { duel?.Leave(); }
+            finally { CloseDuel(); }
+        }
+
+        private static void CloseDuel()
+        {
+            duelPanel?.Dispose();
+            duelPanel = null;
+            duel?.Dispose();
+            duel = null;
         }
 
         private static void OptIn()
         {
-            if (agreement != null || lobby == null || lobby.Players.Count != 2 || lobby.LocalPlayer.isReady) return;
+            if (duel != null || agreement != null || lobby == null || lobby.Players.Count != 2 || lobby.LocalPlayer.isReady) return;
             service = lobby.NetService;
             opponent = lobby.Players.Single(p => p.id != service.NetId).id;
             ulong session = 0;
@@ -108,14 +153,21 @@ namespace SpireVersus.Integration
                 service = null;
                 button.SetText("Race");
             }
-            bool eligible = two && !lobby.LocalPlayer.isReady;
+            if (duel != null)
+            {
+                if (!two || !lobby.Players.Any(p => p.id == opponent)) CloseDuel();
+                else if (!duel.Started && (retry -= delta) <= 0) { retry = 1; duel.Join(); }
+            }
+            bool duelEligible = two && agreement == null && !lobby.Players.Any(p => p.isReady);
+            if (duelButton.IsEnabled != duelEligible) duelButton.SetEnabled(duelEligible);
+            bool eligible = duel == null && two && !lobby.LocalPlayer.isReady;
             if (button.IsEnabled != eligible) button.SetEnabled(eligible);
             if (agreement != null && !agreement.Ready && service.Type == NetGameType.Client &&
                 (retry -= delta) <= 0) { retry = 1; agreement.Announce(); }
         }
 
         private static bool CanEmbark(Control __instance) => lobby == null ||
-            ScreenLobby(__instance) != lobby || agreement == null || agreement.Ready;
+            ScreenLobby(__instance) != lobby || (duel == null && (agreement == null || agreement.Ready));
 
         private static bool Launch(NGame __instance, List<Player> players, StartRunLobby lobby,
             IReadOnlyList<ActModel> acts, IReadOnlyList<ModifierModel> modifiers, string seed,
@@ -228,6 +280,9 @@ namespace SpireVersus.Integration
 
         private static void Reset()
         {
+            CloseDuel();
+            if (GodotObject.IsInstanceValid(duelButton)) duelButton.QueueFree();
+            duelButton = null;
             if (pumping)
             {
                 tree.ProcessFrame -= Update;
@@ -254,6 +309,10 @@ namespace SpireVersus.Integration
         }
     }
 }
+
+
+
+
 
 
 
