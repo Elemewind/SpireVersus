@@ -1,0 +1,11 @@
+{
+  "id": "SpireVersus",
+  "name": "Spire Versus",
+  "author": "Spire Versus contributors",
+  "description": "Competitive multiplayer for Slay the Spire 2.",
+  "version": "0.1.0",
+  "min_game_version": "0.114.0",
+  "has_pck": false,
+  "has_dll": true,
+  "affects_gameplay": true
+}

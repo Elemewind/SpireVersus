@@ -12,6 +12,10 @@ namespace SpireVersus.Network
         private bool closed;
         private readonly PeerProgress local = new PeerProgress();
         private readonly PeerProgress remote = new PeerProgress();
+        public ulong? Winner { get; private set; }
+        public int OpponentFloor => remote.Floor;
+        public uint OpponentRevision => remote.Revision;
+        public event Action<ulong> RaceEnded;
         public event Action<int, int, RunStatus> OpponentAdvanced;
         public bool RequiresResync { get; private set; }
 
@@ -25,10 +29,12 @@ namespace SpireVersus.Network
             this.opponent = opponent;
             this.session = session;
             service.RegisterMessageHandler<ProgressMessage>(Receive);
+            service.RegisterMessageHandler<RaceResult>(ReceiveResult);
         }
 
         public void Publish(int act, int floor, RunStatus status)
         {
+            if (Winner.HasValue) return;
             if (closed || RequiresResync || !service.IsConnected)
                 throw new InvalidOperationException("Race link is unavailable.");
             if (!local.Apply(unchecked(local.Revision + 1), act, floor, status))
@@ -39,6 +45,7 @@ namespace SpireVersus.Network
                     Protocol = ProgressMessage.CurrentProtocol, Session = session,
                     Revision = local.Revision, Act = act, Floor = floor, Status = status
                 }, opponent);
+                Adjudicate(service.NetId, status);
             }
             catch
             {
@@ -49,7 +56,7 @@ namespace SpireVersus.Network
 
         private void Receive(ProgressMessage message, ulong sender)
         {
-            if (closed || RequiresResync || sender != opponent || message.Session != session) return;
+            if (closed || Winner.HasValue || RequiresResync || sender != opponent || message.Session != session) return;
             if (message.Protocol != ProgressMessage.CurrentProtocol) { RequiresResync = true; return; }
             if (message.Revision <= remote.Revision) return;
             if (!remote.Apply(message.Revision, message.Act, message.Floor, message.Status))
@@ -58,6 +65,29 @@ namespace SpireVersus.Network
                 return;
             }
             OpponentAdvanced?.Invoke(remote.Act, remote.Floor, remote.Status);
+            Adjudicate(sender, remote.Status);
+        }
+
+        private void Adjudicate(ulong actor, RunStatus status)
+        {
+            if (service.Type != NetGameType.Host || Winner.HasValue ||
+                (status != RunStatus.Finished && status != RunStatus.Defeated)) return;
+            ulong winner = status == RunStatus.Finished ? actor :
+                (actor == opponent ? service.NetId : opponent);
+            service.SendMessage(new RaceResult { Protocol = ProgressMessage.CurrentProtocol,
+                Session = session, Winner = winner }, opponent);
+            Winner = winner;
+            RaceEnded?.Invoke(winner);
+        }
+
+        private void ReceiveResult(RaceResult result, ulong sender)
+        {
+            if (closed || RequiresResync || Winner.HasValue || service.Type != NetGameType.Client ||
+                sender != opponent || result.Session != session ||
+                result.Protocol != ProgressMessage.CurrentProtocol ||
+                (result.Winner != opponent && result.Winner != service.NetId)) return;
+            Winner = result.Winner;
+            RaceEnded?.Invoke(result.Winner);
         }
 
         public void Dispose()
@@ -65,6 +95,8 @@ namespace SpireVersus.Network
             if (closed) return;
             closed = true;
             service.UnregisterMessageHandler<ProgressMessage>(Receive);
+            service.UnregisterMessageHandler<RaceResult>(ReceiveResult);
         }
     }
 }
+

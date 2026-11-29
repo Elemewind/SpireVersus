@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using RandomNumberGenerator = System.Security.Cryptography.RandomNumberGenerator;
+using System.Threading.Tasks;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Screens.Blitz;
+using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
+using MegaCrit.Sts2.Core.Runs;
+using SpireVersus.Network;
+
+namespace SpireVersus.Integration
+{
+    [ModInitializer(nameof(Initialize))]
+    public static class RaceController
+    {
+        private const string ButtonScene = "res://scenes/ui/abandon_run_yes_button.tscn";
+        private static StartRunLobby lobby;
+        private static NPopupYesNoButton button;
+        private static RaceAgreement agreement;
+        private static INetGameService service;
+        private static ulong opponent;
+        private static RunState run;
+        private static bool launching, pumping;
+        private static double retry;
+        private static SceneTree tree;
+        private static CanvasLayer overlay;
+        private static Label progress;
+        private static bool interrupted, reportedEnd;
+
+        public static void Initialize()
+        {
+            var patches = new Harmony("SpireVersus.Race");
+            foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
+            {
+                Patch(patches, screen, "AfterInitialized", nameof(ShowOption), false);
+                Patch(patches, screen, "_Process", nameof(LobbyFrame), false);
+                Patch(patches, screen, "CleanUpLobby", nameof(LobbyClosed), false);
+                Patch(patches, screen, "OnEmbarkPressed", nameof(CanEmbark), true);
+            }
+            Patch(patches, typeof(NGame), nameof(NGame.StartNewMultiplayerRun), nameof(Launch), true);
+            Patch(patches, typeof(RunManager), "CleanUp", nameof(RunClosed), false);
+            Patch(patches, typeof(RunManager), "OnEnded", nameof(Ended), true);
+        }
+
+        private static void Patch(Harmony h, Type type, string method, string callback, bool before)
+        {
+            var target = AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method);
+            var hook = new HarmonyMethod(typeof(RaceController), callback);
+            h.Patch(target, before ? hook : null, before ? null : hook);
+        }
+
+        private static StartRunLobby ScreenLobby(Control screen) => screen is NBlitzScreen blitz
+            ? blitz.Lobby : ((NCharacterSelectScreen)screen).Lobby;
+
+        private static void ShowOption(Control __instance)
+        {
+            var current = ScreenLobby(__instance);
+            if (current == null || (current.NetService.Type != NetGameType.Host &&
+                                    current.NetService.Type != NetGameType.Client)) return;
+            if (lobby == current) return;
+            Reset();
+            lobby = current;
+            button = GD.Load<PackedScene>(ButtonScene).Instantiate<NPopupYesNoButton>();
+            var option = button;
+            option.Ready += () =>
+            {
+                option.DisconnectHotkeys();
+                option.SetText("Race");
+            };
+            __instance.AddChild(option);
+            button.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom, Control.LayoutPresetMode.KeepSize);
+            button.Position -= new Vector2(0, 108);
+            button.Released += _ => OptIn();
+        }
+
+        private static void OptIn()
+        {
+            if (agreement != null || lobby == null || lobby.Players.Count != 2 || lobby.LocalPlayer.isReady) return;
+            service = lobby.NetService;
+            opponent = lobby.Players.Single(p => p.id != service.NetId).id;
+            ulong session = 0;
+            if (service.Type == NetGameType.Host)
+                do { session = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)); } while (session == 0);
+            agreement = new RaceAgreement(service, opponent, session);
+            agreement.Agreed += () => button.SetText("Race ready");
+            button.SetText("Waiting");
+            if (service.Type == NetGameType.Client) { agreement.Announce(); retry = 1; }
+        }
+
+        private static void LobbyFrame(Control __instance, double delta)
+        {
+            if (lobby == null || ScreenLobby(__instance) != lobby || launching) return;
+            bool two = lobby.Players.Count == 2;
+            if (agreement != null && (!two || !lobby.Players.Any(p => p.id == opponent)))
+            {
+                agreement.Dispose();
+                agreement = null;
+                service = null;
+                button.SetText("Race");
+            }
+            bool eligible = two && !lobby.LocalPlayer.isReady;
+            if (button.IsEnabled != eligible) button.SetEnabled(eligible);
+            if (agreement != null && !agreement.Ready && service.Type == NetGameType.Client &&
+                (retry -= delta) <= 0) { retry = 1; agreement.Announce(); }
+        }
+
+        private static bool CanEmbark(Control __instance) => lobby == null ||
+            ScreenLobby(__instance) != lobby || agreement == null || agreement.Ready;
+
+        private static bool Launch(NGame __instance, List<Player> players, StartRunLobby lobby,
+            IReadOnlyList<ActModel> acts, IReadOnlyList<ModifierModel> modifiers, string seed,
+            int ascensionLevel, ref Task<RunState> __result)
+        {
+            if (RaceController.lobby != lobby || agreement == null) return true;
+            if (!agreement.Ready || players.Count != 2 || !players.Any(p => p.NetId == opponent))
+                throw new InvalidOperationException("Race lobby changed before launch.");
+            launching = true;
+            __result = Start(__instance, players.Single(p => p.NetId == service.NetId),
+                acts, modifiers, seed, lobby.GameMode, ascensionLevel);
+            return false;
+        }
+
+        private static async Task<RunState> Start(NGame game, Player player, IReadOnlyList<ActModel> acts,
+            IReadOnlyList<ModifierModel> modifiers, string seed, GameMode mode, int ascension)
+        {
+            try
+            {
+                run = await IndependentRun.Start(game, player, acts, modifiers, seed, mode, ascension);
+                RunManager.Instance.RoomEntered += RoomEntered;
+                return run;
+            }
+            catch { Reset(); throw; }
+        }
+
+        private static void LobbyClosed(Control __instance, bool disconnectSession)
+        {
+            if (button == null || !GodotObject.IsInstanceValid(button) || button.GetParent() != __instance) return;
+            if (!launching || disconnectSession || run == null) { Reset(); return; }
+            // The screen has released its lobby. Only now may we tick the borrowed service.
+            tree = __instance.GetTree();
+            tree.ProcessFrame += Update;
+            pumping = true;
+            service.SetBufferMessages(false);
+            overlay = new CanvasLayer { Layer = 8 };
+            progress = (Label)button.GetNode<Label>("Visuals/Label").Duplicate(0);
+            tree.Root.AddChild(overlay);
+            overlay.AddChild(progress);
+            progress.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight);
+            progress.OffsetLeft = -380;
+            progress.OffsetRight = -24;
+            progress.OffsetTop = 80;
+            progress.OffsetBottom = 130;
+            progress.MouseFilter = Control.MouseFilterEnum.Ignore;
+            agreement.Link.OpponentAdvanced += OnOpponent;
+            agreement.Link.RaceEnded += OnResult;
+            service.Disconnected += OnDisconnect;
+            if (service is INetHostGameService host) host.ClientDisconnected += OnPeerLeft;
+            RefreshStatus();
+            button.QueueFree();
+            button = null;
+            lobby = null;
+            RoomEntered();
+        }
+
+        private static void OnOpponent(int act, int floor, RunStatus status) => RefreshStatus();
+        private static void OnResult(ulong winner) => RefreshStatus();
+
+        private static void RefreshStatus()
+        {
+            if (agreement.Link.Winner is ulong winner)
+                progress.Text = winner == service.NetId ? "Race won" : "Race lost";
+            else if (interrupted)
+                progress.Text = "Race interrupted";
+            else
+                progress.Text = agreement.Link.OpponentRevision == 0 ? "Opponent starting" :
+                    $"Opponent � Floor {agreement.Link.OpponentFloor}";
+        }
+
+        private static void OnPeerLeft(ulong peer, NetErrorInfo info)
+        {
+            if (peer == opponent) OnDisconnect(info);
+        }
+
+        private static void OnDisconnect(NetErrorInfo info)
+        {
+            interrupted = true;
+            RefreshStatus();
+        }
+
+        private static void Update()
+        {
+            if (interrupted) return;
+            if (!service.IsConnected || agreement.Link.RequiresResync)
+            {
+                interrupted = true;
+                RefreshStatus();
+                return;
+            }
+            service.Update();
+        }
+
+        private static void RoomEntered()
+        {
+            if (pumping && !interrupted && service.IsConnected && !agreement.Link.RequiresResync &&
+                run != null && !run.IsGameOver)
+                agreement.Link.Publish(run.CurrentActIndex, run.TotalFloor, RunStatus.Exploring);
+        }
+
+        private static void Ended(bool isVictory)
+        {
+            if (!pumping || interrupted || reportedEnd || !service.IsConnected || agreement.Link.RequiresResync) return;
+            reportedEnd = true;
+            agreement.Link.Publish(run.CurrentActIndex, run.TotalFloor,
+                isVictory ? RunStatus.Finished : RunStatus.Defeated);
+        }
+
+        private static void RunClosed() { if (run != null) Reset(); }
+
+        private static void Reset()
+        {
+            if (pumping)
+            {
+                tree.ProcessFrame -= Update;
+                service.Disconnected -= OnDisconnect;
+                if (service is INetHostGameService host) host.ClientDisconnected -= OnPeerLeft;
+                agreement.Link.OpponentAdvanced -= OnOpponent;
+                agreement.Link.RaceEnded -= OnResult;
+            }
+            if (GodotObject.IsInstanceValid(overlay)) overlay.QueueFree();
+            progress = null;
+            overlay = null;
+            interrupted = reportedEnd = false;
+            if (run != null) RunManager.Instance.RoomEntered -= RoomEntered;
+            agreement?.Dispose();
+            if (launching && service != null && service.IsConnected) service.Disconnect(NetError.Quit, false);
+            if (GodotObject.IsInstanceValid(button)) button.QueueFree();
+            lobby = null;
+            button = null;
+            service = null;
+            agreement = null;
+            tree = null;
+            run = null;
+            pumping = launching = false;
+        }
+    }
+}
+
+
+

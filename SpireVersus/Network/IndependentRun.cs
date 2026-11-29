@@ -22,8 +22,10 @@ namespace SpireVersus.Network
             if (string.IsNullOrEmpty(seed)) throw new ArgumentException("Missing run seed.");
             var solo = new NetSingleplayerGameService();
             var player = Player.CreateForNewRun(selection.Character, selection.UnlockState, solo.NetId);
+            player.ExtraFields.IsPlayingRotatingCharacter = selection.ExtraFields.IsPlayingRotatingCharacter;
             return game.StartNewSingleplayerRun(player, false, acts, modifiers, seed,
                 mode, false, ascension, null);
         }
     }
 }
+

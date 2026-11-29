@@ -12,7 +12,7 @@ foreach ($file in Get-ChildItem $data -Filter '*.dll') {
     $refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($file.FullName))
 }
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
-foreach ($file in Get-ChildItem "$PSScriptRoot/Combat","$PSScriptRoot/Network" -Recurse -Filter '*.cs') {
+foreach ($file in Get-ChildItem "$PSScriptRoot/Combat","$PSScriptRoot/Network","$PSScriptRoot/Integration" -Recurse -Filter '*.cs') {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName), $null, $file.Name))
 }
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).WithDeterministic($true)
@@ -24,4 +24,7 @@ try {
     if (!$result.Success) { throw ($result.Diagnostics -join [Environment]::NewLine) }
     [IO.File]::WriteAllBytes((Join-Path $out.FullName 'SpireVersus.dll'), $stream.ToArray())
 } finally { $stream.Dispose() }
+Copy-Item (Join-Path $PSScriptRoot SpireVersus.json) $out.FullName -Force
 'Built SpireVersus.dll against game-supplied .NET 9 references.'
+
+
