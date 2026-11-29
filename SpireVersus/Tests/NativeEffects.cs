@@ -118,6 +118,9 @@ class Harness {
    var shortDeck=new QuickDuel(new Random(9),0,1,1,0,1,1,cp,(ICheckpointDeck)cp);
    if(shortDeck.Hp(0)!=40 || shortDeck.Card(0,1)!=DuelCard.Empty || shortDeck.Upgrade(0,0)!=1 ||
       !shortDeck.Apply(0,0,DuelMove.Play,0,1) || shortDeck.Incoming(1)!=10) return 1;
+   if (shortDeck.Hp(1)!=40 || !shortDeck.Apply(0,1,DuelMove.EndTurn,0,0) ||
+       !shortDeck.Apply(1,2,DuelMove.EndTurn,0,0) || shortDeck.Hp(1)!=30 || shortDeck.Incoming(1)!=0)
+       throw new Exception("Checkpoint native attack settlement");
    int before=client.Creature.CurrentHp, direct=0;
    fx.PlayCard(0,DuelCard.PoisonedStab,1,n=>direct+=n);
    int stacks=fx.Poison(1);

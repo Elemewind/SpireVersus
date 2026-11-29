@@ -11,17 +11,17 @@ namespace SpireVersus.Combat
 
         public int Count => pending.Count;
 
-        public void Enqueue(ulong attackerId, int amount, Action<int> resolved = null)
+        public void Enqueue(ulong attackerId, int amount, Action<int> resolved = null, Func<int> settle = null)
         {
             if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));
-            pending.Enqueue(new IncomingHit(attackerId, amount, resolved, null));
+            pending.Enqueue(new IncomingHit(attackerId, amount, resolved, null, settle));
         }
 
         internal Task<int> EnqueueResult(ulong attackerId, int amount)
         {
             if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));
             var completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-            pending.Enqueue(new IncomingHit(attackerId, amount, null, completion));
+            pending.Enqueue(new IncomingHit(attackerId, amount, null, completion, null));
             return completion.Task;
         }
 
@@ -44,8 +44,11 @@ namespace SpireVersus.Combat
 
         internal TaskCompletionSource<int> Completion { get; }
 
-        internal IncomingHit(ulong attackerId, int amount, Action<int> resolved, TaskCompletionSource<int> completion)
+        internal Func<int> Settle { get; }
+
+        internal IncomingHit(ulong attackerId, int amount, Action<int> resolved, TaskCompletionSource<int> completion, Func<int> settle)
         {
+            Settle = settle;
             Completion = completion;
             Resolved = resolved;
             AttackerId = attackerId;

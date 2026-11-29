@@ -28,7 +28,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects, IDuelAttackSettlement
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly Player[] players;
@@ -303,6 +303,10 @@ namespace SpireVersus.Integration
         }
 
         private Creature Body => players[seat].Creature;
+        private Action<int,int,Func<int>> enqueueAttack;
+        public void BindSettlement(Action<int,int,Func<int>> enqueue) => enqueueAttack = enqueue;
+        private static readonly MethodInfo AddResults = AccessTools.Method(typeof(AttackCommand),"AddResultsInternal");
+
         private static bool Attack(AttackCommand __instance, decimal ____damagePerHit, int ____hitCount,
             Creature ____singleTarget, ref Task<AttackCommand> __result)
         {
@@ -317,7 +321,25 @@ namespace SpireVersus.Integration
             var modified = Hook.ModifyDamage(d.combat.RunState, d.combat, opponent, d.Body, ____damagePerHit,
                 __instance.DamageProps, card, __instance.CardPlay, ModifyDamageHookType.All, CardPreviewMode.None, out _);
             int amount = Math.Max(0, (int)modified);
-            for (int i = 0; i < ____hitCount; i++) d.damage(amount);
+            for (int i = 0; i < ____hitCount; i++)
+            {
+                if (d.enqueueAttack == null || !ReferenceEquals(SynchronizationContext.Current,d.playContext) || d.playContext == null) d.damage(amount);
+                else d.enqueueAttack(d.seat,amount,() =>
+                {
+                    int priorBlock = opponent.Block;
+                    var props = __instance.DamageProps;
+                    int blocked = (int)opponent.DamageBlockInternal(amount,props,false);
+                    var loss = opponent.LoseHpInternal(amount-blocked,false);
+                    var result = new DamageResult(opponent,props) {
+                        OriginalTarget=opponent, IntendedHpLoss=amount-blocked, BlockedDamage=blocked,
+                        UnblockedDamage=loss.hpLost, OverkillDamage=loss.overkillAmount,
+                        WasBlockBroken=priorBlock>0 && opponent.Block==0,
+                        WasFullyBlocked=amount>0 && blocked==amount, WasTargetKilled=loss.killed
+                    };
+                    AddResults.Invoke(__instance,new object[]{new[]{result}});
+                    return opponent.CurrentHp;
+                });
+            }
             __result = Task.FromResult(__instance);
             return false;
         }

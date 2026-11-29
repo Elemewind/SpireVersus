@@ -60,8 +60,13 @@ namespace SpireVersus.Combat
 
         public void QueueHit(int player, long revision, int amount, Action<int> resolved)
         {
+            QueueHit(player,revision,amount,resolved,null);
+        }
+
+        internal void QueueHit(int player,long revision,int amount,Action<int> resolved,Func<int> settle)
+        {
             CheckTurn(player, revision);
-            incoming[1 - player].Enqueue((ulong)player, amount, resolved);
+            incoming[1 - player].Enqueue((ulong)player, amount, resolved, settle);
             Revision++;
         }
 
@@ -103,7 +108,7 @@ namespace SpireVersus.Combat
                 int before = health[player];
                 try
                 {
-                    health[player] = resolveHp(hit);
+                    health[player] = hit.Settle != null ? hit.Settle() : resolveHp(hit);
                     int lost = Math.Max(0, before - health[player]);
                     hit.Completion?.TrySetResult(lost);
                     hit.Resolved?.Invoke(lost);

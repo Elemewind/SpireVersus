@@ -106,6 +106,8 @@ namespace SpireVersus.Combat
         Task<bool> StartCard(int seat, DuelCard kind, int index, int target, Action<int> queue);
     }
 
+    public interface IDuelAttackSettlement { void BindSettlement(Action<int,int,Func<int>> enqueue); }
+
     public interface IDuelEnergy
     {
         int EnergyFor(int seat);
@@ -231,6 +233,12 @@ namespace SpireVersus.Combat
             int a = roster?.MaxHp(0) ?? hp, b = roster?.MaxHp(1) ?? hp;
             match.BeginCheckpoint(a, a, b, b, true);
             decks = new[] { new DuelDeck(random, effects, 0, roster), new DuelDeck(random, effects, 1, roster) };
+            if (effects is IDuelAttackSettlement attacks)
+                attacks.BindSettlement((actor,amount,settle) =>
+                {
+                    match.QueueHit(actor,match.Revision,amount,null,settle);
+                    intentions[1-actor] += amount;
+                });
             if (effects is IDuelDrawEffects drawing)
                 drawing.BindDraw((actor,count,received) => decks[actor].DrawCards(count,received));
             if (effects is IDuelDiscardEffects discarding)
