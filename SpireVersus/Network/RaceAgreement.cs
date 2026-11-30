@@ -6,7 +6,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Transport;
 
 namespace SpireVersus.Network
 {
-    public enum LobbyStep : byte { Listening, Offer, Accepted, Begin }
+    public enum LobbyStep : byte { Listening, Offer, Accepted, Begin, Invite }
 
     public struct RaceLobbyMessage : INetMessage
     {
@@ -41,8 +41,8 @@ namespace SpireVersus.Network
         private readonly bool host;
         private ulong session;
         public ulong Session => session;
-        public bool Checkpoints { get; }
-        public bool Progressive { get; }
+        public bool Checkpoints { get; private set; }
+        public bool Progressive { get; private set; }
         public byte HpMultiplier { get; private set; }
         private bool offered;
         private bool disposed;
@@ -65,6 +65,11 @@ namespace SpireVersus.Network
             service.RegisterMessageHandler<RaceLobbyMessage>(Receive);
         }
 
+        public void Invite()
+        {
+            if (!disposed && host && !Ready) Send(LobbyStep.Invite,session);
+        }
+
         public void Announce()
         {
             if (disposed || host || Ready) throw new InvalidOperationException();
@@ -77,9 +82,15 @@ namespace SpireVersus.Network
 
         private void Receive(RaceLobbyMessage m, ulong sender)
         {
-            if (disposed || sender != peer || m.Checkpoints != Checkpoints || m.Progressive != Progressive || m.Protocol != ProgressMessage.CurrentProtocol) return;
-            if (!Combat.PvpHealth.Valid(m.HpMultiplier) || (!Checkpoints && !Progressive && m.HpMultiplier != 1)) return;
+            if (disposed || sender != peer || m.Protocol != ProgressMessage.CurrentProtocol) return;
+            if (!Combat.PvpHealth.Valid(m.HpMultiplier) || (!m.Checkpoints && !m.Progressive && m.HpMultiplier != 1)) return;
+            if (m.Step != LobbyStep.Listening && (host || session != 0) && (Checkpoints != m.Checkpoints || Progressive != m.Progressive)) return;
             if (m.Step != LobbyStep.Listening && (host || session != 0) && HpMultiplier != m.HpMultiplier) return;
+            if (!host && !Ready && session == 0 && m.Step == LobbyStep.Invite && m.Session != 0)
+            {
+                Announce();
+                return;
+            }
             if (host && m.Step == LobbyStep.Listening && m.Session == 0 && !Ready)
             {
                 Link ??= new RaceLink(service, peer, session);
@@ -89,7 +100,7 @@ namespace SpireVersus.Network
             else if (!host && m.Step == LobbyStep.Offer && m.Session != 0 && !Ready &&
                      (session == 0 || session == m.Session))
             {
-                HpMultiplier = m.HpMultiplier;
+                Checkpoints=m.Checkpoints; Progressive=m.Progressive; HpMultiplier = m.HpMultiplier;
                 session = m.Session;
                 Link ??= new RaceLink(service, peer, session);
                 Send(LobbyStep.Accepted, session);

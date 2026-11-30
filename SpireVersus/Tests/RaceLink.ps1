@@ -32,7 +32,7 @@ if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Leaked handler' }
 
 $a.Packets.Clear()
 $b.Packets.Clear()
-$offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,88)
+$offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,88,$true,$false,3)
 $join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
 try {
     $join.Announce()
@@ -41,7 +41,7 @@ try {
     if ($offer.Ready -or $join.Ready) { throw 'Early launch' }
     $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[1].Message,22)
     $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[1].Message,11)
-    if (!$offer.Ready -or !$join.Ready) { throw 'Handshake failed' }
+    if (!$offer.Ready -or !$join.Ready -or !$join.Checkpoints -or $join.HpMultiplier -ne 3) { throw 'Handshake failed' }
     $join.Link.Publish(2,48,'Finished')
     $a.Handlers.ProgressMessage.Invoke($b.Packets[2].Message,22)
     $offer.Link.Publish(2,50,'Finished')

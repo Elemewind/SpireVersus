@@ -31,6 +31,7 @@ namespace SpireVersus.Integration
         private static ProgressiveDuel progressive;
         private static CheckpointSession checkpoints;
         private static NPopupYesNoButton healthButton;
+        private static int selectedMode=-1;
         private static byte hpMultiplier = 1;
         private static Control checkpointSurface;
         private static bool passingAct;
@@ -51,6 +52,7 @@ namespace SpireVersus.Integration
         public static void Initialize()
         {
             var patches = new Harmony("SpireVersus.Race");
+            VersusMenu.Install(patches);
             NativeDuelEffects.Install(patches);
             foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
             {
@@ -83,6 +85,7 @@ namespace SpireVersus.Integration
             if (lobby == current) return;
             Reset();
             lobby = current;
+            selectedMode = VersusMenu.TakeMode();
             button = GD.Load<PackedScene>(ButtonScene).Instantiate<NPopupYesNoButton>();
             var option = button;
             option.Ready += () =>
@@ -172,17 +175,21 @@ namespace SpireVersus.Integration
             var selected = direct ? duelButton : pvp ? pvpButton : button;
             agreement.Agreed += () =>
             {
-                if (direct) progressive = new ProgressiveDuel((Control)button.GetParent(),button.GetNode<Label>("Visuals/Label"),lobby,opponent,agreement.Session,agreement.HpMultiplier);
-                else selected.SetText(pvp ? "PvP ready" : "Race ready");
+                if (agreement.Progressive) progressive = new ProgressiveDuel((Control)button.GetParent(),button.GetNode<Label>("Visuals/Label"),lobby,opponent,agreement.Session,agreement.HpMultiplier);
+                else (agreement.Checkpoints ? pvpButton : button).SetText(agreement.Checkpoints ? "PvP ready" : "Race ready");
             };
-            selected.SetText("Waiting");
-            if (service.Type == NetGameType.Client) { agreement.Announce(); retry = 1; }
+            if (service.Type == NetGameType.Host) selected.SetText("Waiting");
+            if (service.Type == NetGameType.Host) agreement.Invite();
+            retry = 1;
         }
 
         private static void LobbyFrame(Control __instance, double delta)
         {
             if (lobby == null || ScreenLobby(__instance) != lobby || launching) return;
             bool two = lobby.Players.Count == 2;
+            if (two && agreement == null && duel == null &&
+                (selectedMode >= 0 || lobby.NetService.Type == NetGameType.Client))
+                OptIn(selectedMode==2 || selectedMode==3,selectedMode==4);
             if (progressive != null)
             {
                 if (!two || !lobby.Players.Any(p=>p.id==opponent)) progressive.Interrupt();
@@ -207,18 +214,18 @@ namespace SpireVersus.Integration
             bool eligible = duel == null && two && !lobby.LocalPlayer.isReady;
             if (pvpButton.IsEnabled != eligible) pvpButton.SetEnabled(eligible);
             if (button.IsEnabled != eligible) button.SetEnabled(eligible);
-            if (agreement != null && !agreement.Ready && service.Type == NetGameType.Client &&
-                (retry -= delta) <= 0) { retry = 1; agreement.Announce(); }
+            if (agreement != null && !agreement.Ready && service.Type == NetGameType.Host &&
+                (retry -= delta) <= 0) { retry = 1; agreement.Invite(); }
         }
 
         private static bool CanEmbark(Control __instance) => lobby == null ||
-            ScreenLobby(__instance) != lobby || (progressive == null && duel == null && (agreement == null || agreement.Ready));
+            ScreenLobby(__instance) != lobby || (progressive == null && duel == null && (agreement == null || agreement.Ready || (agreement.Session==0 && lobby.NetService.Type==NetGameType.Client)));
 
         private static bool Launch(NGame __instance, List<Player> players, StartRunLobby lobby,
             IReadOnlyList<ActModel> acts, IReadOnlyList<ModifierModel> modifiers, string seed,
             int ascensionLevel, ref Task<RunState> __result)
         {
-            if (RaceController.lobby != lobby || agreement == null) return true;
+            if (RaceController.lobby != lobby || agreement == null || (agreement.Session==0 && lobby.NetService.Type==NetGameType.Client)) return true;
             if (!agreement.Ready || players.Count != 2 || !players.Any(p => p.NetId == opponent))
                 throw new InvalidOperationException("Race lobby changed before launch.");
             launching = true;
@@ -288,13 +295,16 @@ namespace SpireVersus.Integration
             if (checkpoints?.Stopped == true) progress.Text = checkpoints.Status;
             else if (agreement.Link.Winner is ulong winner)
                 progress.Text = winner == service.NetId ? "Race won" : "Race lost";
-            else if (checkpoints?.Status != null)
-                progress.Text = checkpoints.Status;
-            else if (interrupted)
-                progress.Text = "Race interrupted";
+            else if (interrupted) progress.Text = "Race interrupted";
             else
-                progress.Text = agreement.Link.OpponentRevision == 0 ? "Opponent starting" :
-                    $"Opponent · Floor {agreement.Link.OpponentFloor}";
+            {
+                var peer=agreement.Link;
+                string detail=peer.OpponentRevision==0 ? "Opponent starting" :
+                    $"Opponent {peer.OpponentCharacter}   {peer.OpponentHp}/{peer.OpponentMaxHp} HP   Act {peer.OpponentAct+1}   Floor {peer.OpponentFloor}   {peer.OpponentStatus}";
+                progress.Text = checkpoints == null ? detail : $"{detail}\n{checkpoints.LivesDisplay}";
+                if (checkpoints?.Status is string status && !status.StartsWith("Lives ",StringComparison.Ordinal))
+                    progress.Text += "\n" + status;
+            }
         }
 
         private static void OnPeerLeft(ulong peer, NetErrorInfo info)
@@ -321,14 +331,18 @@ namespace SpireVersus.Integration
             }
             service.Update();
             checkpoints?.Tick(tree.Root.GetProcessDeltaTime());
-            if (checkpoints?.Status is string text && progress.Text != text) RefreshStatus();
+            if (checkpoints?.Status is string text && !progress.Text.Contains(text.StartsWith("Lives ",StringComparison.Ordinal) ? checkpoints.LivesDisplay : text)) RefreshStatus();
         }
 
         private static void RoomEntered()
         {
             if (pumping && !interrupted && service.IsConnected && !agreement.Link.RequiresResync &&
                 run != null && !run.IsGameOver)
-                agreement.Link.Publish(run.CurrentActIndex, run.TotalFloor, RunStatus.Exploring);
+            {
+                var player=run.Players[0];
+                agreement.Link.Publish(run.CurrentActIndex,run.TotalFloor,RunStatus.Exploring,
+                    player.Character.Id.Entry,player.Creature.CurrentHp,player.Creature.MaxHp);
+            }
         }
 
         private static bool EnterNextAct(RunManager __instance, ref Task __result)

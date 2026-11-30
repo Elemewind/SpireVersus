@@ -27,6 +27,7 @@ namespace SpireVersus.Integration
         private CheckpointReady? early;
         private int idleTurns, previousActive, previousHp;
         private bool roundScheduled;
+        public string LivesDisplay => $"Lives {series.Lives(Host?0:1)}   Opponent {series.Lives(Host?1:0)}";
         public bool Stopped => stopped;
         public string Status { get; private set; }
         internal byte HpMultiplier { get; init; } = 1;

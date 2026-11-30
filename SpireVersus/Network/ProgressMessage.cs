@@ -7,12 +7,13 @@ namespace SpireVersus.Network
     // The service supplies sender identity. No hands, seeds, draw piles or PvE actions travel here.
     public struct ProgressMessage : INetMessage
     {
-        public const byte CurrentProtocol = 2;
+        public const byte CurrentProtocol = 3;
         public byte Protocol;
         public ulong Session;
         public uint Revision;
         public int Act;
-        public int Floor;
+        public int Floor, Hp, MaxHp;
+        public string Character;
         public RunStatus Status;
         public bool ShouldBroadcast => false;
         public bool ShouldBuffer => false;
@@ -26,7 +27,7 @@ namespace SpireVersus.Network
             writer.WriteUInt(Revision);
             writer.WriteInt(Act);
             writer.WriteInt(Floor);
-            writer.WriteByte((byte)Status);
+            writer.WriteByte((byte)Status); writer.WriteInt(Hp); writer.WriteInt(MaxHp); writer.WriteString(Character ?? "");
         }
 
         public void Deserialize(PacketReader reader)
@@ -36,7 +37,7 @@ namespace SpireVersus.Network
             Revision = reader.ReadUInt();
             Act = reader.ReadInt();
             Floor = reader.ReadInt();
-            Status = (RunStatus)reader.ReadByte();
+            Status = (RunStatus)reader.ReadByte(); Hp=reader.ReadInt(); MaxHp=reader.ReadInt(); Character=reader.ReadString();
         }
     }
 }
