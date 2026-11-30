@@ -113,7 +113,7 @@ namespace SpireVersus.Integration
                     int index = d.instances[actor].Length;
                     Array.Resize(ref d.instances[actor],index+1);
                     d.instances[actor][index] = card;
-                    d.addGenerated(actor,modelsByType.Value[card.GetType()],index,destination,position!=CardPilePosition.Bottom);
+                    d.addGenerated(actor,ModelTypes[card.GetType()],index,destination,position!=CardPilePosition.Bottom);
                     results.Add(new CardPileAddResult { success=true,cardAdded=card,targetPile=card.Pile.Type });
                     await Hook.AfterCardGeneratedForCombat(d.combat,card,creator);
                 }
@@ -136,10 +136,14 @@ namespace SpireVersus.Integration
         }
         private readonly bool checkpoint;
         private readonly bool regressionAttachments;
+        private readonly HashSet<Type> candidateTypes;
+        internal static NativeDuelEffects ForCatalogRegression(CheckpointPlayer a,CheckpointPlayer b,IEnumerable<Type> candidates) =>
+            new NativeDuelEffects(a.Restore(11),b.Restore(22),0,true,false,new HashSet<Type>(candidates));
         internal static NativeDuelEffects ForAttachmentRegression(CheckpointPlayer a,CheckpointPlayer b) =>
             new NativeDuelEffects(a.Restore(11),b.Restore(22),0,true,true);
 
-        private bool Eligible(CardModel card) => modelsByType.Value.ContainsKey(card.GetType()) &&
+        private bool Eligible(CardModel card) => ModelTypes.TryGetValue(card.GetType(),out var id) &&
+            (Enum.IsDefined(id) || (candidateTypes?.Contains(card.GetType()) ?? false)) &&
             (regressionAttachments || (card.Enchantment == null && card.Affliction == null));
         private readonly bool[] opened = new bool[2];
         private readonly CombatState combat = new CombatState();
@@ -175,9 +179,10 @@ namespace SpireVersus.Integration
             return new NativeDuelEffects(Restore(a,hostId),Restore(b,clientId),0,true);
         }
 
-        private NativeDuelEffects(Player host, Player client, int hp, bool checkpoint, bool regressionAttachments=false)
+        private NativeDuelEffects(Player host, Player client, int hp, bool checkpoint, bool regressionAttachments=false, HashSet<Type> candidateTypes=null)
         {
             this.checkpoint = checkpoint;
+            this.candidateTypes = candidateTypes;
             this.regressionAttachments = regressionAttachments;
             players = new[] { host, client };
             checkpointManager = checkpoint ? (CombatManager)Activator.CreateInstance(typeof(CombatManager),true) : null;
@@ -220,30 +225,34 @@ namespace SpireVersus.Integration
             }
         }
 
-        public static CardModel Model(DuelCard id) => id switch
+        // Compact legacy IDs remain the verified roster. Other native IDs are local
+        // catalog handles and are transmitted by ModelId.Entry to avoid mod-order drift.
+        private sealed class CardCatalog
         {
-            DuelCard.Strike => ModelDb.Card<StrikeIronclad>(),
-            DuelCard.Defend => ModelDb.Card<DefendIronclad>(),
-            DuelCard.IronWave => ModelDb.Card<IronWave>(),
-            DuelCard.SwordBoomerang => ModelDb.Card<SwordBoomerang>(),
-            DuelCard.Footwork => ModelDb.Card<Footwork>(),
-            DuelCard.Inflame => ModelDb.Card<Inflame>(),
-            DuelCard.PoisonedStab => ModelDb.Card<PoisonedStab>(),
-            DuelCard.TwinStrike => ModelDb.Card<TwinStrike>(),
-            DuelCard.Venerate => ModelDb.Card<Venerate>(),
-            DuelCard.CloakOfStars => ModelDb.Card<CloakOfStars>(),
-            DuelCard.StrikeSilent => ModelDb.Card<StrikeSilent>(),
-            DuelCard.DefendSilent => ModelDb.Card<DefendSilent>(),
-            DuelCard.StrikeDefect => ModelDb.Card<StrikeDefect>(),
-            DuelCard.DefendDefect => ModelDb.Card<DefendDefect>(),
-            DuelCard.StrikeRegent => ModelDb.Card<StrikeRegent>(),
-            DuelCard.DefendRegent => ModelDb.Card<DefendRegent>(),
-            DuelCard.StrikeNecrobinder => ModelDb.Card<StrikeNecrobinder>(),
-            DuelCard.DefendNecrobinder => ModelDb.Card<DefendNecrobinder>(),
-            DuelCard.StrikeFool => ModelDb.Card<StrikeFool>(),
-            DuelCard.DefendFool => ModelDb.Card<DefendFool>(),
-            _ => throw new ArgumentOutOfRangeException(nameof(id))
-        };
+            internal readonly Dictionary<DuelCard,CardModel> Models = new();
+            internal readonly Dictionary<string,DuelCard> Entries = new(StringComparer.Ordinal);
+            internal readonly Dictionary<Type,DuelCard> Types = new();
+            internal CardCatalog()
+            {
+                var cards = ModelDb.AllCards.OrderBy(card => card.Id.Entry,StringComparer.Ordinal).ToArray();
+                var named = Enum.GetValues<DuelCard>().Where(id=>id!=DuelCard.Empty).ToDictionary(
+                    id=>id==DuelCard.Strike ? nameof(StrikeIronclad) : id==DuelCard.Defend ? nameof(DefendIronclad) : id.ToString());
+                int next=256;
+                foreach (var card in cards)
+                {
+                    var id = card.GetType().Namespace==typeof(StrikeIronclad).Namespace &&
+                        named.TryGetValue(card.GetType().Name,out var legacy) ? legacy : (DuelCard)checked(next++);
+                    Models.Add(id,card);
+                    Entries.Add(card.Id.Entry,id);
+                    Types.Add(card.GetType(),id);
+                }
+            }
+        }
+        private static readonly Lazy<CardCatalog> catalog = new(() => new CardCatalog());
+        public static CardModel Model(DuelCard id) => catalog.Value.Models[id];
+        internal static DuelCard ResolveEntry(string entry) => catalog.Value.Entries.TryGetValue(entry,out var id)
+            ? id : throw new NotSupportedException($"Unknown peer card {entry}");
+        private static Dictionary<Type,DuelCard> ModelTypes => catalog.Value.Types;
 
         public static void Install(Harmony harmony)
         {
@@ -712,14 +721,11 @@ namespace SpireVersus.Integration
         public int MaxHp(int actor) => players[actor].Creature.MaxHp;
         public int EnergyCost(int actor, int index) => instances[actor][index].EnergyCost.Canonical;
         public int StarCost(int actor, int index) => Math.Max(0, instances[actor][index].CanonicalStarCost);
-        private static readonly Lazy<Dictionary<Type, DuelCard>> modelsByType = new(() =>
-            Enum.GetValues<DuelCard>().Where(id => id != DuelCard.Empty).ToDictionary(id => Model(id).GetType()));
-
         public DuelCard Kind(int actor, int index)
         {
             var card = players[actor].Deck.Cards[index];
             if (!Eligible(card)) return DuelCard.Empty;
-            return modelsByType.Value.TryGetValue(card.GetType(), out var kind) ? kind : DuelCard.Empty;
+            return ModelTypes.TryGetValue(card.GetType(), out var kind) ? kind : DuelCard.Empty;
         }
 
         public void PlayCheckpointCard(int actor, int deckIndex, int target, Action<int> queue)

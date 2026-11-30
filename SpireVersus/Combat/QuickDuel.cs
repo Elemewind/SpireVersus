@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace SpireVersus.Combat
 {
-    public enum DuelCard : byte { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars, StrikeSilent, DefendSilent, StrikeDefect, DefendDefect, StrikeRegent, DefendRegent, StrikeNecrobinder, DefendNecrobinder, StrikeFool, DefendFool, PoisonedStab, IronWave, SwordBoomerang, Footwork, Inflame }
+    public enum DuelCard : int { Empty, Strike, Defend, TwinStrike, Venerate, CloakOfStars, StrikeSilent, DefendSilent, StrikeDefect, DefendDefect, StrikeRegent, DefendRegent, StrikeNecrobinder, DefendNecrobinder, StrikeFool, DefendFool, PoisonedStab, IronWave, SwordBoomerang, Footwork, Inflame }
     public enum DuelMove : byte { Join, Play, EndTurn, Leave, Potion, Choose }
 
     // Host-owned private deck for a predefined Quick Duel loadout.

@@ -92,7 +92,7 @@ namespace SpireVersus.Network
                 Poison = game.Poison(seat), OpponentPoison = game.Poison(1-seat), Energy = game.Energy };
             for (int i = 0; i < 5; i++)
             {
-                view.Hand |= (ulong)game.Card(seat,i) << (i*8);
+                view.SetCard(i,game.Card(seat,i));
                 view.Upgrades |= (uint)Math.Min(15,game.Upgrade(seat,i)) << (i*4);
             }
             return view;
