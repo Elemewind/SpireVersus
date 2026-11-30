@@ -102,7 +102,7 @@ namespace SpireVersus.Integration
             var known = new HashSet<CardModel>(d.instances[actor],ReferenceEqualityComparer.Instance);
             foreach (var card in batch)
                 if (card == null || card.Owner != creator || card.Pile != null || !known.Add(card) ||
-                    card.Enchantment != null || card.Affliction != null || !modelsByType.Value.ContainsKey(card.GetType()))
+                    !d.Eligible(card))
                     throw new NotSupportedException($"Unsupported generated instance: {card?.Id}");
             async Task<IReadOnlyList<CardPileAddResult>> Insert()
             {
@@ -135,6 +135,12 @@ namespace SpireVersus.Integration
             for (int i=0;i<players.Length;i++) potions[i]=NextPotion(players[i]);
         }
         private readonly bool checkpoint;
+        private readonly bool regressionAttachments;
+        internal static NativeDuelEffects ForAttachmentRegression(CheckpointPlayer a,CheckpointPlayer b) =>
+            new NativeDuelEffects(a.Restore(11),b.Restore(22),0,true,true);
+
+        private bool Eligible(CardModel card) => modelsByType.Value.ContainsKey(card.GetType()) &&
+            (regressionAttachments || (card.Enchantment == null && card.Affliction == null));
         private readonly bool[] opened = new bool[2];
         private readonly CombatState combat = new CombatState();
         private int seat;
@@ -168,9 +174,10 @@ namespace SpireVersus.Integration
             return new NativeDuelEffects(Restore(a,hostId),Restore(b,clientId),0,true);
         }
 
-        private NativeDuelEffects(Player host, Player client, int hp, bool checkpoint)
+        private NativeDuelEffects(Player host, Player client, int hp, bool checkpoint, bool regressionAttachments=false)
         {
             this.checkpoint = checkpoint;
+            this.regressionAttachments = regressionAttachments;
             players = new[] { host, client };
             checkpointManager = checkpoint ? (CombatManager)Activator.CreateInstance(typeof(CombatManager),true) : null;
             room = new CombatRoom(combat);
@@ -196,14 +203,12 @@ namespace SpireVersus.Integration
                 {
                     instances[actor] = p.Deck.Cards.Select(source =>
                     {
-                        if (source.Enchantment != null || source.Affliction != null ||
-                            !modelsByType.Value.ContainsKey(source.GetType())) return null;
+                        if (!Eligible(source)) return null;
                         var instance = combat.CloneCard(source);
                         instance.DeckVersion = source;
                         return instance;
                     }).ToArray();
-                    var skipped = p.Deck.Cards.Where(c => c.Enchantment != null || c.Affliction != null ||
-                        !modelsByType.Value.ContainsKey(c.GetType())).Select(c => c.Id.ToString())
+                    var skipped = p.Deck.Cards.Where(c => !Eligible(c)).Select(c => c.Id.ToString())
                         .Concat(p.Relics.Where(r => r is not Vajra and not DivineRight and not Anchor and not OddlySmoothStone)
                             .Select(r => r.Id.ToString()))
                         .Concat(p.Potions.Where(item => item != null && item is not BlockPotion).Select(item => item.Id.ToString()))
@@ -385,7 +390,11 @@ namespace SpireVersus.Integration
             async Task<bool> Execute()
             {
                 p.PlayerCombatState.LoseStars(Math.Max(0,card.CanonicalStarCost));
+                await Hook.BeforeCardPlayed(combat,play);
                 await (Task)Play.Invoke(card,new object[]{choices,play});
+                if (card.Enchantment != null) await card.Enchantment.OnPlay(choices,play);
+                if (card.Affliction != null) await card.Affliction.OnPlay(choices,play.Target);
+                await Hook.AfterCardPlayed(combat,choices,play);
                 if (index >= 0 && play.ResultPile != PileType.Discard) MoveInstance(card,play.ResultPile);
                 return play.ResultPile == PileType.Discard;
             }
@@ -421,20 +430,37 @@ namespace SpireVersus.Integration
         private Action<int,int,Action<DuelCard,int>> draw;
         public void BindDraw(Action<int,int,Action<DuelCard,int>> handler) => draw = handler;
 
-        private static bool Draw(Player player, decimal count, ref Task<IEnumerable<CardModel>> __result)
+        private static bool Draw(Player player, decimal count, PlayerChoiceContext choiceContext, bool fromHandDraw,
+            ref Task<IEnumerable<CardModel>> __result)
         {
             var d = current;
             if (d == null) return true;
-            if (d.draw == null || d.players[d.seat] != player)
+            int actor = d.seat;
+            if (d.draw == null || d.players[actor] != player)
                 throw new InvalidOperationException("Draw outside the active duel hand.");
-            var cards = new List<CardModel>();
-            d.draw(d.seat, (int)Math.Clamp(count, 0m, 5m), (id,index) =>
+            async Task<IEnumerable<CardModel>> Resolve()
             {
-                var card = index >= 0 ? d.instances[d.seat][index] : Model(id).ToMutable();
-                if (index < 0) card.Owner = player;
-                cards.Add(card);
-            });
-            __result = Task.FromResult<IEnumerable<CardModel>>(cards);
+                var cards = new List<CardModel>();
+                if (!Hook.ShouldDraw(d.combat,player,fromHandDraw,out var modifier))
+                {
+                    await Hook.AfterPreventingDraw(d.combat,modifier);
+                    return cards;
+                }
+                for (int n=0;n<(int)Math.Clamp(count,0m,int.MaxValue);n++)
+                {
+                    CardModel drawn=null;
+                    d.draw(actor,1,(id,index) =>
+                    {
+                        drawn=index>=0 ? d.instances[actor][index] : Model(id).ToMutable();
+                        if (index<0) drawn.Owner=player;
+                    });
+                    if (drawn==null) break;
+                    cards.Add(drawn);
+                    await Hook.AfterCardDrawn(d.combat,choiceContext,drawn,fromHandDraw);
+                }
+                return cards;
+            }
+            __result=Resolve();
             return false;
         }
 
@@ -685,7 +711,7 @@ namespace SpireVersus.Integration
         public DuelCard Kind(int actor, int index)
         {
             var card = players[actor].Deck.Cards[index];
-            if (card.Enchantment != null || card.Affliction != null) return DuelCard.Empty;
+            if (!Eligible(card)) return DuelCard.Empty;
             return modelsByType.Value.TryGetValue(card.GetType(), out var kind) ? kind : DuelCard.Empty;
         }
 
