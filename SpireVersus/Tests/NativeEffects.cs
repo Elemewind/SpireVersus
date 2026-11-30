@@ -317,23 +317,12 @@ class Harness {
    var probe=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
    var probeGame=new QuickDuel(new Random(5),0,1,1,0,1,1,probe,(ICheckpointDeck)probe);
    var probeCard=((CardModel[][])AccessTools.Field(type,"instances").GetValue(probe))[0][0];
-   var defender=((Player[])AccessTools.Field(type,"players").GetValue(probe))[1].Creature;
-   var wrapper=AccessTools.Method(typeof(CardModel),"OnPlayWrapper");
-   var context=AccessTools.Field(type,"choices").GetValue(probe);
-   bool attempted=false;
    try
    {
-       var localContext=AccessTools.Field(type,"playContext");
-       localContext.SetValue(probe,Activator.CreateInstance(localContext.FieldType,true));
-       AccessTools.Method(type,"RunPlay").Invoke(probe,new object[]{(Action)(() => {
-           if (ReferenceEquals(MegaCrit.Sts2.Core.Combat.CombatManager.Instance,liveManager))
-               throw new Exception("Wrapper would use live manager");
-           attempted=true;
-           var task=(Task)wrapper.Invoke(probeCard,new object[]{context,defender,false,
-               default(MegaCrit.Sts2.Core.Entities.Cards.ResourceInfo),true});
-           if (!task.IsCompleted) throw new InvalidOperationException("Wrapper requires a live turn context");
-           task.GetAwaiter().GetResult();
-       })});
+       AccessTools.Method(type,"EnableWrapperRegression").Invoke(probe,null);
+       if (!probeGame.Apply(0,0,DuelMove.Play,0,1) || probeGame.Incoming(1)!=10 || probeGame.Hp(1)!=40 ||
+           probeCard.Pile?.Type!=MegaCrit.Sts2.Core.Entities.Cards.PileType.Discard)
+           throw new Exception("Native wrapper did not queue one upgraded hit and finalize the source");
    }
    finally
    {
@@ -341,12 +330,9 @@ class Harness {
        if (!ReferenceEquals(liveManager,MegaCrit.Sts2.Core.Combat.CombatManager.Instance) ||
            !ReferenceEquals(liveState,liveManager.DebugOnlyGetState()) ||
            !originalSnapshot.SequenceEqual((byte[])AccessTools.Method(typeof(CheckpointPlayer),"Export")
-               .Invoke(CheckpointPlayer.Capture(original),null)))
-           throw new Exception("Wrapper probe modified independent state");
+               .Invoke(CheckpointPlayer.Capture(original),null))) throw new Exception("Wrapper escaped duel");
    }
-   if (!attempted || probeCard.Pile?.Type==MegaCrit.Sts2.Core.Entities.Cards.PileType.Hand)
-       throw new Exception("Detached wrapper did not complete a card play");
-   return hooks.Length==38 ? 0 : 1;
+   return hooks.Length==40 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }

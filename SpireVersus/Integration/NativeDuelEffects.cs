@@ -67,8 +67,26 @@ namespace SpireVersus.Integration
             });
         }
 
+        private static readonly FieldInfo TurnStateField=AccessTools.Field(typeof(CombatManager),"_turnState");
+        private static readonly MethodInfo Wrapper=AccessTools.Method(typeof(CardModel),"OnPlayWrapper");
+        private object wrapperTurn;
+
+        internal void EnableWrapperRegression()
+        {
+            if (checkpointManager==null || wrapperTurn!=null) throw new InvalidOperationException();
+            WithManager(() =>
+            {
+                var turn=Activator.CreateInstance(TurnStateField.FieldType,
+                    BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new object[]{combat},null);
+                AccessTools.Property(turn.GetType(),"IsInProgress").SetValue(turn,true);
+                TurnStateField.SetValue(checkpointManager,turn);
+                wrapperTurn=turn;
+                checkpointManager.StateTracker.SetState(combat);
+            });
+        }
         public void MoveCard(int actor,int index,DuelPile pile)
         {
+            if (wrapperTurn!=null && pile==DuelPile.Play) return; // Native wrapper moves the reserved hand card.
             var destination = pile switch { DuelPile.Hand => PileType.Hand, DuelPile.Draw => PileType.Draw,
                 DuelPile.Discard => PileType.Discard, DuelPile.Play => PileType.Play,
                 _ => throw new ArgumentOutOfRangeException(nameof(pile)) };
@@ -267,6 +285,8 @@ namespace SpireVersus.Integration
             Patch(typeof(CardCmd), "DiscardAndDraw", m => m.GetParameters().Length == 3, nameof(DiscardAndDraw));
             Patch(typeof(CardSelectCmd), "FromHand", m => m.GetParameters().Length == 5, nameof(FromHand));
             Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
+            Patch(typeof(CombatState),"GetOpponentsOf",m=>true,nameof(Opponents));
+            Patch(typeof(CombatState),"GetTeammatesOf",m=>true,nameof(Teammates));
             Patch(typeof(CardModel), "IsValidTarget", m => m.GetParameters().Length == 1, nameof(ValidDuelTarget));
             Patch(typeof(AttackCommand), "Execute", m => true, nameof(Attack));
             Patch(typeof(CreatureCmd), "GainBlock", m => m.GetParameters().Length == 5, nameof(GrantBlock));
@@ -385,14 +405,21 @@ namespace SpireVersus.Integration
             finally { SynchronizationContext.SetSynchronizationContext(previous); current = null; damage = null; }
         }
         public void PumpPlay() => RunPlay(playContext.Drain);
-        public void CancelPlay() { playContext?.Cancel(); playQueue = null; }
+        public void CancelPlay()
+        {
+            playContext?.Cancel();
+            playQueue=null;
+            if (wrapperTurn==null) return;
+            try { WithManager(() => AccessTools.Method(wrapperTurn.GetType(),"Cancel").Invoke(wrapperTurn,null)); }
+            finally { TurnStateField.SetValue(checkpointManager,null); wrapperTurn=null; }
+        }
 
         public Task<bool> StartCard(int actor, DuelCard kind, int index, int target, Action<int> queue)
         {
             var p = players[actor];
             var card = index >= 0 ? instances[actor][index] : Model(kind).ToMutable();
             if (index < 0) card.Owner = p;
-            var play = CreatePlay(p,card,target);
+            var play = wrapperTurn==null ? CreatePlay(p,card,target) : null;
             playContext?.Cancel();
             playContext = new PlayContext();
             playQueue = queue;
@@ -400,6 +427,13 @@ namespace SpireVersus.Integration
             async Task<bool> Execute()
             {
                 p.PlayerCombatState.LoseStars(Math.Max(0,card.CanonicalStarCost));
+                if (wrapperTurn!=null)
+                {
+                    var resources=new ResourceInfo { EnergySpent=card.EnergyCost.Canonical,EnergyValue=card.EnergyCost.Canonical,
+                        StarsSpent=Math.Max(0,card.CanonicalStarCost),StarValue=Math.Max(0,card.CanonicalStarCost) };
+                    await (Task)Wrapper.Invoke(card,new object[]{choices,players[target].Creature,false,resources,true});
+                    return card.Pile?.Type==PileType.Discard;
+                }
                 int count=await (Task<int>)NativePlayCount.Invoke(card,new object[]{combat,play.Target});
                 for (int ordinal=0;ordinal<count;ordinal++)
                 {
@@ -637,6 +671,23 @@ namespace SpireVersus.Integration
         public int Block(int actor) => players[actor].Creature.Block;
         public bool HasPotion(int actor) => potions[actor] != null;
         public int Cost(DuelCard card) => Model(card).EnergyCost.Canonical;
+        private static bool Opponents(CombatState __instance,Creature creature,ref IReadOnlyList<Creature> __result) =>
+            DuelTeam(__instance,creature,false,ref __result);
+        private static bool Teammates(CombatState __instance,Creature creature,ref IReadOnlyList<Creature> __result) =>
+            DuelTeam(__instance,creature,true,ref __result);
+
+        private static bool DuelTeam(CombatState state,Creature source,bool allied,ref IReadOnlyList<Creature> result)
+        {
+            var d=current;
+            if (d==null || !ReferenceEquals(state,d.combat)) return true;
+            var owner=source.Player ?? source.PetOwner;
+            if (owner!=d.players[0] && owner!=d.players[1]) return true;
+            var team=allied ? owner : d.players[owner==d.players[0] ? 1 : 0];
+            result=state.Creatures.Where(c=>(c.Player ?? c.PetOwner)==team &&
+                (allied || c==team.Creature)).ToArray();
+            return false;
+        }
+
         private static bool ValidDuelTarget(CardModel __instance, Creature target, ref bool __result)
         {
             var d = current;

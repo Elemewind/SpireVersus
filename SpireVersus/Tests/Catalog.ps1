@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$GameDir,[switch]$Summary)
+param([Parameter(Mandatory)][string]$GameDir,[switch]$Summary,[string[]]$CandidateDependencies)
 $dll=Join-Path $GameDir data_sts2_windows_x86_64/sts2.dll
 $f=[IO.File]::OpenRead($dll)
 $p=[Reflection.PortableExecutable.PEReader]::new($f)
@@ -47,6 +47,14 @@ $p.Dispose();$f.Dispose()
 $rows = foreach ($entry in $models.GetEnumerator() | Sort-Object Key) {
     $deps = ($entry.Value | Sort-Object) -join ','
     [pscustomobject]@{Model=$entry.Key; Family=$entry.Key.Split('.')[-2]; Dependencies=$deps}
+}
+if ($CandidateDependencies) {
+    # Candidates are inputs to isolated tests. Empty or unclassified profiles cannot establish compatibility.
+    $rows = @($rows | Where-Object {
+        $requirements = @($_.Dependencies -split ',' | Where-Object { $_ })
+        $_.Family -eq 'Cards' -and $requirements.Count -gt 0 -and
+            @($requirements | Where-Object { $_ -notin $CandidateDependencies }).Count -eq 0
+    })
 }
 if ($Summary) {
     $rows | Group-Object Family,Dependencies | Sort-Object Count -Descending |
