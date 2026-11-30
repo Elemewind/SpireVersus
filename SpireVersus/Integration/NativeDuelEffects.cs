@@ -28,7 +28,7 @@ namespace SpireVersus.Integration
 {
     // Only audited effects whose primitives finish synchronously may enter this scope.
     // The model's virtual effect builds its own attack, hit count, target and resource changes.
-    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects, IDuelAttackSettlement, IDuelPileOwner, IDuelGeneration
+    internal sealed class NativeDuelEffects : IDuelEffects, ICheckpointDeck, IDuelPileResult, IDuelDrawEffects, IDuelChoiceEffects, IDuelEnergy, IDuelDiscardEffects, IDuelAttackSettlement, IDuelPileOwner, IDuelGeneration, IDuelHandLifecycle
     {
         [ThreadStatic] private static NativeDuelEffects current;
         private readonly CombatManager checkpointManager;
@@ -47,6 +47,26 @@ namespace SpireVersus.Integration
 
         private readonly Player[] players;
         private readonly CardModel[][] instances = new CardModel[2][];
+        public void FlushHand(int actor,int[] indices,Action<int> discardSlot)
+        {
+            var player = players[actor];
+            Within(actor,async () =>
+            {
+                bool flush = Hook.ShouldFlush(combat,player);
+                var discarded = new List<CardModel>();
+                var retained = new List<CardModel>();
+                for (int slot=0;slot<indices.Length;slot++)
+                {
+                    if (indices[slot]<0) continue;
+                    var card = instances[actor][indices[slot]];
+                    if (!flush || card.ShouldRetainThisTurn) retained.Add(card);
+                    else { discardSlot(slot); discarded.Add(card); }
+                }
+                await Hook.AfterFlush(combat,player,choices,discarded,retained);
+                foreach (var card in instances[actor]) card?.EndOfTurnCleanup();
+            });
+        }
+
         public void MoveCard(int actor,int index,DuelPile pile)
         {
             var destination = pile switch { DuelPile.Hand => PileType.Hand, DuelPile.Draw => PileType.Draw,
@@ -103,7 +123,17 @@ namespace SpireVersus.Integration
             return false;
         }
 
-        private readonly BlockPotion[] potions = new BlockPotion[2];
+        private readonly PotionModel[] potions = new PotionModel[2];
+        private bool testAdditionalPotions;
+        private PotionModel NextPotion(Player player) => player.Potions.FirstOrDefault(item =>
+            item is BlockPotion || (testAdditionalPotions && item is DexterityPotion or StarPotion));
+
+        internal void EnablePotionRegression()
+        {
+            if (!checkpoint) throw new InvalidOperationException();
+            testAdditionalPotions = true;
+            for (int i=0;i<players.Length;i++) potions[i]=NextPotion(players[i]);
+        }
         private readonly bool checkpoint;
         private readonly bool[] opened = new bool[2];
         private readonly CombatState combat = new CombatState();
@@ -157,7 +187,7 @@ namespace SpireVersus.Integration
                     p.Creature.SetMaxHpInternal(hp);
                     p.Creature.SetCurrentHpInternal(hp);
                 }
-                potions[actor] = checkpoint ? p.Potions.OfType<BlockPotion>().FirstOrDefault() :
+                potions[actor] = checkpoint ? NextPotion(p) :
                     (BlockPotion)ModelDb.Potion<BlockPotion>().ToMutable();
                 if (!checkpoint) potions[actor].Owner = p;
                 p.ResetCombatState();
@@ -235,6 +265,7 @@ namespace SpireVersus.Integration
             Patch(typeof(Cmd),"CustomScaledWait",m=>true,nameof(WaitDuringTick));
             Patch(typeof(PlayerCmd), "GainEnergy", m => true, nameof(GainEnergy));
             Patch(typeof(PlayerCmd), "LoseEnergy", m => true, nameof(LoseEnergy));
+            Patch(typeof(PlayerCmd), "LoseStars", m => true, nameof(LoseStars));
             Patch(typeof(PlayerCmd), "GainStars", m => true, nameof(GrantStars));
             Patch(typeof(CreatureCmd), "TriggerAnim", m => true, nameof(Animate));
         }
@@ -533,9 +564,19 @@ namespace SpireVersus.Integration
             return false;
         }
 
+        private static bool LoseStars(Player player,decimal amount,ref Task __result)
+        {
+            if (current == null) return true;
+            if (player != current.players[current.seat]) throw new InvalidOperationException("Wrong star payer.");
+            player.PlayerCombatState.LoseStars(amount);
+            __result = Task.CompletedTask;
+            return false;
+        }
+
         private static bool GrantStars(Player player, decimal amount, ref Task __result)
         {
-            if (current == null || player != current.players[current.seat]) return true;
+            if (current == null) return true;
+            if (player != current.players[current.seat]) throw new InvalidOperationException("Wrong star recipient.");
             player.PlayerCombatState.GainStars(amount);
             __result = Task.CompletedTask;
             return false;
@@ -623,7 +664,7 @@ namespace SpireVersus.Integration
             var item = potions[actor] ?? throw new InvalidOperationException("Potion already used.");
             Within(actor, () => (Task)Use.Invoke(item, new object[] { choices, p.Creature }));
             if (checkpoint) p.DiscardPotionInternal(item, true);
-            potions[actor] = checkpoint ? p.Potions.OfType<BlockPotion>().FirstOrDefault() : null;
+            potions[actor] = checkpoint ? NextPotion(p) : null;
         }
 
         public void PlayCard(int actor, DuelCard id, int target, Action<int> queue)

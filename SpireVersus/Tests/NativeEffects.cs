@@ -282,6 +282,29 @@ class Harness {
    }
    if (!originalSnapshot.SequenceEqual((byte[])AccessTools.Method(typeof(CheckpointPlayer),"Export")
        .Invoke(CheckpointPlayer.Capture(original),null))) throw new Exception("Settlement reward escaped checkpoint");
+   var handFx=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+   var handGame=new QuickDuel(new Random(9),0,1,1,0,1,1,handFx,(ICheckpointDeck)handFx);
+   var held=((CardModel[][])AccessTools.Field(type,"instances").GetValue(handFx))[0][0];
+   held.GiveSingleTurnRetain();
+   if (!handGame.Apply(0,0,DuelMove.EndTurn,0,0) || held.ShouldRetainThisTurn ||
+       held.Pile?.Type!=MegaCrit.Sts2.Core.Entities.Cards.PileType.Hand)
+       throw new Exception("Single-turn Retain failed to preserve the instance or expire");
+   if (!handGame.Apply(1,1,DuelMove.EndTurn,0,0) || !handGame.Apply(0,2,DuelMove.EndTurn,0,0) ||
+       held.Pile?.Type!=MegaCrit.Sts2.Core.Entities.Cards.PileType.Discard)
+       throw new Exception("Expired Retain did not discard");
+   foreach (var potion in new PotionModel[]{ ModelDb.Potion<DexterityPotion>(),ModelDb.Potion<StarPotion>() })
+   {
+       var potionFx=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+       var actor=((Player[])AccessTools.Field(type,"players").GetValue(potionFx))[0];
+       foreach(var existing in actor.Potions.Where(item=>item!=null).ToArray()) actor.DiscardPotionInternal(existing,true);
+       actor.AddPotionInternal(potion.ToMutable(),0,true);
+       AccessTools.Method(type,"EnablePotionRegression").Invoke(potionFx,null);
+       int stars=potionFx.Stars(0);
+       potionFx.UsePotion(0);
+       if(potionFx.HasPotion(0) || (potion is StarPotion && potionFx.Stars(0)<=stars) ||
+           (potion is DexterityPotion && actor.Creature.GetPowerAmount<MegaCrit.Sts2.Core.Models.Powers.DexterityPower>()<=0))
+           throw new Exception($"Checkpoint potion failed: {potion.Id}");
+   }
    // Authorized-runtime probe only. Production does not call the wrapper on an idle manager.
    var probe=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
    var probeGame=new QuickDuel(new Random(5),0,1,1,0,1,1,probe,(ICheckpointDeck)probe);
@@ -315,7 +338,7 @@ class Harness {
    }
    if (!attempted || probeCard.Pile?.Type==MegaCrit.Sts2.Core.Entities.Cards.PileType.Hand)
        throw new Exception("Detached wrapper did not complete a card play");
-   return hooks.Length==37 ? 0 : 1;
+   return hooks.Length==38 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }

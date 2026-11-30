@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$GameDir)
+param([Parameter(Mandatory)][string]$GameDir,[switch]$Summary)
 $dll=Join-Path $GameDir data_sts2_windows_x86_64/sts2.dll
 $f=[IO.File]::OpenRead($dll)
 $p=[Reflection.PortableExecutable.PEReader]::new($f)
@@ -17,6 +17,7 @@ function NameOf([Reflection.Metadata.EntityHandle]$h){
  }
 }
 
+. "$PSScriptRoot/ModelDependency.ps1"
 $models = @{}
 foreach($th in $m.TypeDefinitions){
 $t=$m.GetTypeDefinition($th)
@@ -31,23 +32,7 @@ $b=[Reflection.Metadata.PEReaderExtensions]::GetMethodBody($p,$md.RelativeVirtua
 for($i=0;$i -lt $b.Length;){$k=[int]$b[$i++];if($k -eq 254){$k=65024 + [int]$b[$i++]};$op=$ops[$k];switch -regex ($op.OperandType.ToString()){
 '^(InlineMethod|InlineField|InlineTok|InlineType)$' {$token=[BitConverter]::ToInt32($b,$i);if ($op.OperandType -eq 'InlineMethod') {
 $name=NameOf ([Reflection.Metadata.Ecma335.MetadataTokens]::EntityHandle($token))
-$group=switch -Regex ($name) {
-'CardSelectCmd\.FromHand$' {'private hand selection';break}
-'PlayerCmd\.(Gain|Lose|Set)(Energy|Stars)' {'resources';break}
-'CardFactory|CreateCard|AddGenerated' {'generation';break}
-'Enchantment|Affliction' {'attached modifiers';break}
-'CardPileCmd\.Draw' {'draw';break}
-'CardPileCmd\.(Add|Move|Remove)' {'pile movement';break}
-'CardPile|CardCmd\.(Draw|Discard|Exhaust)' {'piles';break}
-'CardSelect|ChoiceContext' {'choices';break}
-'^AttackCommand\.get_Results$' {'reads attack results';break}
-'^DamageResult\.get_WasTargetKilled$' {'reads kill outcome';break}
-'^DamageResult\.get_(UnblockedDamage|TotalDamage|BlockedDamage)$' {"reads $($name.Split('_')[-1])";break}
-'DamageResult' {'other damage-result dependency';break}
-'Summon|OrbCmd|OstyCmd' {'companions';break}
-'PowerCmd' {'powers';break}
-default {$null}
-}
+$group=Get-ModelDependency $name
 if ($group) {$null=$models[$key].Add($group)}
 };$i+=4;break}
 '^InlineSwitch$' {$i+=4+4*[BitConverter]::ToInt32($b,$i);break}
@@ -59,9 +44,12 @@ if ($group) {$null=$models[$key].Add($group)}
 default {$i+=4}
 }}}}
 $p.Dispose();$f.Dispose()
-$models.GetEnumerator() | Sort-Object Key | ForEach-Object {
-    [pscustomobject]@{Model=$_.Key; Dependencies=(($_.Value | Sort-Object) -join ',')}
+$rows = foreach ($entry in $models.GetEnumerator() | Sort-Object Key) {
+    $deps = ($entry.Value | Sort-Object) -join ','
+    [pscustomobject]@{Model=$entry.Key; Family=$entry.Key.Split('.')[-2]; Dependencies=$deps}
 }
-
-
-
+if ($Summary) {
+    $rows | Group-Object Family,Dependencies | Sort-Object Count -Descending |
+        Select-Object Count,@{Name='Family';Expression={$_.Group[0].Family}},
+            @{Name='Dependencies';Expression={$_.Group[0].Dependencies}}
+} else { $rows }

@@ -127,6 +127,7 @@ namespace SpireVersus.Combat
 
     public enum DuelPile { Draw, Hand, Play, Discard }
     public interface IDuelGeneration { void BindGeneration(Func<int,DuelCard,int,DuelPile,bool,DuelPile> add); }
+    public interface IDuelHandLifecycle { void FlushHand(int actor,int[] indices,Action<int> discardSlot); }
     public interface IDuelPileOwner { void MoveCard(int actor,int index,DuelPile pile); }
 
     public interface IDuelDrawEffects
@@ -320,7 +321,14 @@ namespace SpireVersus.Combat
             }
             else if (move == DuelMove.EndTurn)
             {
-                for (int i = 0; i < 5; i++) decks[seat].Discard(i);
+                var deck = decks[seat];
+                if (roster != null && effects is IDuelHandLifecycle lifecycle)
+                {
+                    var indices = new int[deck.Hand.Length];
+                    for (int i=0;i<indices.Length;i++) indices[i]=deck.Hand[i]==DuelCard.Empty ? -1 : deck.Indices[i];
+                    lifecycle.FlushHand(seat,indices,slot => deck.Discard(slot));
+                }
+                else for (int i=0;i<deck.Hand.Length;i++) deck.Discard(i);
                 if (creatures == null)
                 {
                     match.EndTurn(seat, match.Revision, blocks[seat]);

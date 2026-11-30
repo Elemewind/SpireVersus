@@ -138,3 +138,9 @@ foreach ($n in 6,6,8,6) { $q.Enqueue(0,$n) }
 if ($q.FormatIntent() -ne ('6' + [char]0xD7 + '2 + 8 + 6')) { throw 'Lost hit order' }
 if ([SpireVersus.Combat.PvpHealth]::Scale(39,3) -ne 117 -or [SpireVersus.Combat.PvpHealth]::Valid(0)) { throw 'HP multiplier' }
 'Passed ordered intent formatting and PvP HP scaling.'
+
+. "$PSScriptRoot/ModelDependency.ps1"
+foreach($pair in @(@('CardPileCmd.AddGeneratedCardsToCombat','generation'),@('OrbCmd.Channel','companions'),@('DamageResult.get_TotalDamage','reads TotalDamage'),@('CardModel.EndOfTurnCleanup','turn-end hand lifecycle'),@('RunManager.get_Instance','run isolation'),@('CreatureCmd.Damage','damage command'))) {
+    if ((Get-ModelDependency $pair[0]) -ne $pair[1]) { throw "Dependency classification: $($pair[0])" }
+}
+'Passed declaration-level catalog rules on synthetic call names.'
