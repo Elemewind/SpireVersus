@@ -151,19 +151,12 @@ namespace SpireVersus.Integration
         }
 
         private readonly PotionModel[] potions = new PotionModel[2];
-        private bool testAdditionalPotions;
         private bool Candidate(AbstractModel model) => model != null && candidateTypes?.Contains(model.GetType()) == true;
         private bool EligiblePotion(PotionModel item) =>
-            item is BlockPotion || (testAdditionalPotions && item is DexterityPotion or StarPotion) ||
+            item is BlockPotion ||
             (Candidate(item) && item.TargetType is TargetType.Self or TargetType.AnyEnemy);
         private PotionModel NextPotion(Player player) => player.Potions.FirstOrDefault(EligiblePotion);
 
-        internal void EnablePotionRegression()
-        {
-            if (!checkpoint) throw new InvalidOperationException();
-            testAdditionalPotions = true;
-            for (int i=0;i<players.Length;i++) potions[i]=NextPotion(players[i]);
-        }
         private readonly bool checkpoint;
         private readonly bool regressionAttachments;
         private readonly HashSet<Type> candidateTypes;
@@ -591,7 +584,8 @@ namespace SpireVersus.Integration
             var opponent = d.players[1 - d.seat].Creature;
             bool opposingGroup = ____singleTarget == null && (__instance.IsMultiTargeted || __instance.IsRandomlyTargeted)
                 && __instance.TargetSide != d.Body.Side;
-            if ((____singleTarget != opponent && !opposingGroup) || (d.damage == null && !(pet && d.enqueueAttack!=null)))
+            bool callbackAttack = d.candidateTypes != null && d.damage == null && d.enqueueAttack != null;
+            if ((____singleTarget != opponent && !opposingGroup) || (d.damage == null && !callbackAttack))
                 throw new InvalidOperationException("Unexpected duel attack target.");
             var card = __instance.ModelSource as CardModel;
             var modified = Hook.ModifyDamage(d.combat.RunState, d.combat, opponent, __instance.Attacker, ____damagePerHit,
@@ -604,7 +598,7 @@ namespace SpireVersus.Integration
                 throw new NotSupportedException("Result-dependent attack requires a single hit.");
             for (int i = 0; i < ____hitCount; i++)
             {
-                if (d.enqueueAttack == null || !pet && (d.playContext == null ||
+                if (d.enqueueAttack == null || !callbackAttack && !pet && (d.playContext == null ||
                     !ReferenceEquals(SynchronizationContext.Current,d.playContext))) d.damage(amount);
                 else d.enqueueAttack(actor,amount,() => d.SettleAttack(actor,__instance,opponent,card,amount,fatalAllowed));
             }
@@ -789,7 +783,13 @@ namespace SpireVersus.Integration
             var p = players[actor];
             var item = potions[actor] ?? throw new InvalidOperationException("Potion already used.");
             var target = item.TargetType == TargetType.AnyEnemy ? players[1-actor].Creature : p.Creature;
-            Within(actor, () => (Task)Use.Invoke(item, new object[] { choices, target }));
+            Within(actor, async () =>
+            {
+                bool callbacks = Candidate(item);
+                if (callbacks) await Hook.BeforePotionUsed(combat.RunState,combat,item,target);
+                await (Task)Use.Invoke(item, new object[] { choices, target });
+                if (callbacks) await Hook.AfterPotionUsed(combat.RunState,combat,item,target);
+            });
             if (checkpoint) p.DiscardPotionInternal(item, true);
             potions[actor] = checkpoint ? NextPotion(p) : null;
         }
