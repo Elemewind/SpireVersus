@@ -147,6 +147,7 @@ namespace SpireVersus.Integration
         private Action<int> damage;
         private readonly PlayerChoiceContext choices = new BlockingPlayerChoiceContext();
         private readonly CombatRoom room;
+        private static readonly MethodInfo NativePlayCount = AccessTools.Method(typeof(CardModel),"GeneratePlayCount");
         private static readonly MethodInfo Play = AccessTools.Method(typeof(CardModel), "OnPlay");
         private static readonly MethodInfo Use = AccessTools.Method(typeof(PotionModel), "OnUse");
 
@@ -390,11 +391,17 @@ namespace SpireVersus.Integration
             async Task<bool> Execute()
             {
                 p.PlayerCombatState.LoseStars(Math.Max(0,card.CanonicalStarCost));
-                await Hook.BeforeCardPlayed(combat,play);
-                await (Task)Play.Invoke(card,new object[]{choices,play});
-                if (card.Enchantment != null) await card.Enchantment.OnPlay(choices,play);
-                if (card.Affliction != null) await card.Affliction.OnPlay(choices,play.Target);
-                await Hook.AfterCardPlayed(combat,choices,play);
+                int count=await (Task<int>)NativePlayCount.Invoke(card,new object[]{combat,play.Target});
+                for (int ordinal=0;ordinal<count;ordinal++)
+                {
+                    var step = new CardPlay { Card=card, Player=p, Target=play.Target, ResultPile=play.ResultPile,
+                        Resources=play.Resources, IsAutoPlay=false, PlayIndex=ordinal, PlayCount=count };
+                    await Hook.BeforeCardPlayed(combat,step);
+                    await (Task)Play.Invoke(card,new object[]{choices,step});
+                    if (card.Enchantment != null) await card.Enchantment.OnPlay(choices,step);
+                    if (card.Affliction != null) await card.Affliction.OnPlay(choices,step.Target);
+                    await Hook.AfterCardPlayed(combat,choices,step);
+                }
                 if (index >= 0 && play.ResultPile != PileType.Discard) MoveInstance(card,play.ResultPile);
                 return play.ResultPile == PileType.Discard;
             }

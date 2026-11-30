@@ -305,6 +305,14 @@ class Harness {
            (potion is DexterityPotion && actor.Creature.GetPowerAmount<MegaCrit.Sts2.Core.Models.Powers.DexterityPower>()<=0))
            throw new Exception($"Checkpoint potion failed: {potion.Id}");
    }
+   var repeated=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+   var repeatGame=new QuickDuel(new Random(9),0,1,1,0,1,1,repeated,(ICheckpointDeck)repeated);
+   var repeatCard=((CardModel[][])AccessTools.Field(type,"instances").GetValue(repeated))[0][0];
+   AccessTools.Property(typeof(CardModel),"ExtraReplayThisTurn").SetValue(repeatCard,1);
+   int energyBefore=repeatGame.Energy;
+   if (!repeatGame.Apply(0,0,DuelMove.Play,0,1) || repeatGame.Incoming(1)!=20 ||
+       repeatGame.Energy!=energyBefore-1 || repeatGame.Hp(1)!=40)
+       throw new Exception("Replay must queue two attacks, spend once and preserve immediate HP");
    // Authorized-runtime probe only. Production does not call the wrapper on an idle manager.
    var probe=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
    var probeGame=new QuickDuel(new Random(5),0,1,1,0,1,1,probe,(ICheckpointDeck)probe);

@@ -21,6 +21,8 @@ switch -Regex ($name) {
 'NCombatRoom|NRun|NCard|VfxCmd' {'scene dependency';break}
 'AttackCommand|DamageCmd\.Attack' {'direct attack';break}
 'CreatureCmd\.Damage' {'damage command';break}
+'GeneratePlayCount|ReplayCount|EnchantPlayCount' {'play repetition';break}
+'ShouldDraw|AfterPreventingDraw|AfterCardDrawn' {'draw lifecycle';break}
 'PowerCmd' {'powers';break}
 'Cmd\.' {'other native command';break}
 default {$null}

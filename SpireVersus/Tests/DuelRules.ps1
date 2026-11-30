@@ -144,3 +144,6 @@ foreach($pair in @(@('CardPileCmd.AddGeneratedCardsToCombat','generation'),@('Or
     if ((Get-ModelDependency $pair[0]) -ne $pair[1]) { throw "Dependency classification: $($pair[0])" }
 }
 'Passed declaration-level catalog rules on synthetic call names.'
+
+if ((Get-ModelDependency 'CardModel.GeneratePlayCount') -ne 'play repetition' -or
+    (Get-ModelDependency 'Hook.AfterPreventingDraw') -ne 'draw lifecycle') { throw 'Lifecycle dependency classification' }
