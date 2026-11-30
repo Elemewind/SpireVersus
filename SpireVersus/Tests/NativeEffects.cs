@@ -332,7 +332,7 @@ class Harness {
            !originalSnapshot.SequenceEqual((byte[])AccessTools.Method(typeof(CheckpointPlayer),"Export")
                .Invoke(CheckpointPlayer.Capture(original),null))) throw new Exception("Wrapper escaped duel");
    }
-   return hooks.Length==40 ? 0 : 1;
+   return hooks.Length==41 ? 0 : 1;
   } catch(Exception e){Console.WriteLine(e); return 1;}
  }
 }

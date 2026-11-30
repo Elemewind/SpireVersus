@@ -52,6 +52,15 @@ namespace SpireVersus.Integration
             var player = players[actor];
             Within(actor,async () =>
             {
+                if (candidateTypes!=null)
+                {
+                    foreach (var pet in player.PlayerCombatState.Pets.ToArray())
+                    {
+                        if (!pet.IsAlive || pet.PetOwner!=player) continue;
+                        await pet.TakeTurn();
+                        if (pet.IsAlive) pet.PrepareForNextTurn(new[]{players[1-actor].Creature},true);
+                    }
+                }
                 bool flush = Hook.ShouldFlush(combat,player);
                 var discarded = new List<CardModel>();
                 var retained = new List<CardModel>();
@@ -282,6 +291,7 @@ namespace SpireVersus.Integration
             Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
             Patch(typeof(CombatManager),"get_Instance",m => true,nameof(ResolveManager));
             Patch(typeof(CardPileCmd),"AddGeneratedCardsToCombat",m => true,nameof(Generate));
+            Patch(typeof(CreatureCmd),"Add",m=>m.GetParameters().Length==1 && m.GetParameters()[0].ParameterType==typeof(Creature),nameof(AddOwnedCreature));
             Patch(typeof(CardCmd), "DiscardAndDraw", m => m.GetParameters().Length == 3, nameof(DiscardAndDraw));
             Patch(typeof(CardSelectCmd), "FromHand", m => m.GetParameters().Length == 5, nameof(FromHand));
             Patch(typeof(CardPileCmd), "Draw", m => m.GetParameters().Length == 4, nameof(Draw));
@@ -552,18 +562,35 @@ namespace SpireVersus.Integration
             return target.CurrentHp;
         }
 
+        // PlayerCmd.AddPet already sets ownership. Replace the scene/history part of
+        // CreatureCmd.Add only for a pet belonging to this detached candidate duel.
+        private static bool AddOwnedCreature(Creature creature,ref Task __result)
+        {
+            var d=current;
+            if (d==null || d.candidateTypes==null || creature.PetOwner==null) return true;
+            if (creature.PetOwner!=d.players[d.seat] || !ReferenceEquals(creature.CombatState,d.combat))
+                throw new InvalidOperationException("Pet does not belong to the active checkpoint player.");
+            d.combat.AddCreature(creature);
+            creature.PrepareForNextTurn(new[]{d.players[1-d.seat].Creature},true);
+            __result=Hook.AfterCreatureAddedToCombat(d.combat,creature);
+            return false;
+        }
+
         private static bool Attack(AttackCommand __instance, decimal ____damagePerHit, int ____hitCount,
             Creature ____singleTarget, ref Task<AttackCommand> __result)
         {
             var d = current;
-            if (d == null || __instance.Attacker != d.Body) return true;
+            if (d == null) return true;
+            bool pet=d.candidateTypes!=null && __instance.Attacker?.PetOwner==d.players[d.seat];
+            if (__instance.Attacker!=d.Body && !pet)
+                throw new InvalidOperationException("Attack outside the active checkpoint team.");
             var opponent = d.players[1 - d.seat].Creature;
             bool opposingGroup = ____singleTarget == null && (__instance.IsMultiTargeted || __instance.IsRandomlyTargeted)
                 && __instance.TargetSide != d.Body.Side;
-            if ((____singleTarget != opponent && !opposingGroup) || d.damage == null)
+            if ((____singleTarget != opponent && !opposingGroup) || (d.damage == null && !(pet && d.enqueueAttack!=null)))
                 throw new InvalidOperationException("Unexpected duel attack target.");
-            var card = (CardModel)__instance.ModelSource;
-            var modified = Hook.ModifyDamage(d.combat.RunState, d.combat, opponent, d.Body, ____damagePerHit,
+            var card = __instance.ModelSource as CardModel;
+            var modified = Hook.ModifyDamage(d.combat.RunState, d.combat, opponent, __instance.Attacker, ____damagePerHit,
                 __instance.DamageProps, card, __instance.CardPlay, ModifyDamageHookType.All, CardPreviewMode.None, out _);
             int amount = Math.Max(0, (int)modified);
             int actor = d.seat;
@@ -573,8 +600,8 @@ namespace SpireVersus.Integration
                 throw new NotSupportedException("Result-dependent attack requires a single hit.");
             for (int i = 0; i < ____hitCount; i++)
             {
-                if (d.enqueueAttack == null || d.playContext == null ||
-                    !ReferenceEquals(SynchronizationContext.Current,d.playContext)) d.damage(amount);
+                if (d.enqueueAttack == null || !pet && (d.playContext == null ||
+                    !ReferenceEquals(SynchronizationContext.Current,d.playContext))) d.damage(amount);
                 else d.enqueueAttack(actor,amount,() => d.SettleAttack(actor,__instance,opponent,card,amount,fatalAllowed));
             }
             __result = Task.FromResult(__instance);
