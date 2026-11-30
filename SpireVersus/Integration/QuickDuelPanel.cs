@@ -181,6 +181,8 @@ namespace SpireVersus.Integration
             }
             potion.Visible = v.Potion;
             potion.SetEnabled(turn && v.Potion);
+            intent.TooltipText = v.IncomingOrder ?? "";
+            string incoming = !string.IsNullOrEmpty(v.IncomingOrder) && v.IncomingOrder.Length <= 32 ? v.IncomingOrder : v.Incoming.ToString();
             intent.Visible = link.Started && v.Winner < 0 && v.Incoming > 0;
             if (intent.Visible)
             {
@@ -189,8 +191,8 @@ namespace SpireVersus.Integration
                 intent.UpdateIntent(display, Array.Empty<Creature>(), previewOwner);
             }
             status.Text = !link.Started ? "Waiting for opponent to choose Quick Duel" :
-                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent's turn"))}   �   Energy {v.Energy}   Stars {v.Stars}   Strength {v.Strength}\n" +
-                $"You   {v.Hp} HP   {v.Block} Block   {v.Incoming} incoming\nOpponent   {v.OpponentHp} HP   {v.OpponentBlock} Block   {v.Outgoing} incoming";
+                $"{(v.Winner >= 0 ? (v.Winner == link.Seat ? "Victory" : "Defeat") : (turn ? "Your turn" : "Opponent’s turn"))}   ·   Energy {v.Energy}   Stars {v.Stars}   Strength {v.Strength}\n" +
+                $"You   {v.Hp} HP   {v.Block} Block   {incoming} incoming\nOpponent   {v.OpponentHp} HP   {v.OpponentBlock} Block   {v.Outgoing} incoming";
             for (int i = 0; i < slots.Length; i++)
             {
                 DuelCard id = link.Started ? v.Card(i) : DuelCard.Empty;

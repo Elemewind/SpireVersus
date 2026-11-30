@@ -84,7 +84,7 @@ namespace SpireVersus.Network
 
         private DuelView Snapshot(int seat, int actor, DuelCard played)
         {
-            var view = new DuelView { Session = session, ClientNonce = clientNonce, Sequence = game.Sequence, ChoiceMask = (byte)game.ChoiceMask(seat),
+            var view = new DuelView { Session = session, ClientNonce = clientNonce, Sequence = game.Sequence, IncomingOrder=game.IntentFor(seat), ChoiceMask = (byte)game.ChoiceMask(seat),
                 Active = game.Active, Winner = game.Winner, Actor = actor, Played = played,
                 Hp = game.Hp(seat), OpponentHp = game.Hp(1-seat), Block = game.Block(seat),
                 OpponentBlock = game.Block(1-seat), Incoming = game.Incoming(seat), Outgoing = game.Incoming(1-seat),

@@ -11,6 +11,24 @@ namespace SpireVersus.Combat
 
         public int Count => pending.Count;
 
+        public string FormatIntent()
+        {
+            var groups = new List<string>();
+            int count = 0, previous = 0;
+            void Flush()
+            {
+                if (count > 0) groups.Add(count == 1 ? previous.ToString() : $"{previous}\u00D7{count}");
+            }
+            foreach (var hit in pending)
+            {
+                if (count > 0 && previous != hit.Amount) { Flush(); count = 0; }
+                previous = hit.Amount;
+                count++;
+            }
+            Flush();
+            return string.Join(" + ",groups);
+        }
+
         public void Enqueue(ulong attackerId, int amount, Action<int> resolved = null, Func<int> settle = null)
         {
             if (amount < 0) throw new ArgumentOutOfRangeException(nameof(amount));

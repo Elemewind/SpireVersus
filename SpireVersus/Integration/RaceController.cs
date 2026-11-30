@@ -30,6 +30,8 @@ namespace SpireVersus.Integration
         private static NPopupYesNoButton pvpButton;
         private static ProgressiveDuel progressive;
         private static CheckpointSession checkpoints;
+        private static NPopupYesNoButton healthButton;
+        private static byte hpMultiplier = 1;
         private static Control checkpointSurface;
         private static bool passingAct;
         private static Task crossing;
@@ -99,6 +101,21 @@ namespace SpireVersus.Integration
             pvp.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom, Control.LayoutPresetMode.KeepSize);
             pvp.Position -= new Vector2(225,108);
             pvp.Released += _ => OptIn(true);
+            hpMultiplier = 1;
+            if (current.NetService.Type == NetGameType.Host)
+            {
+                var hp = GD.Load<PackedScene>(ButtonScene).Instantiate<NPopupYesNoButton>();
+                healthButton = hp;
+                hp.Ready += () => { hp.DisconnectHotkeys(); hp.SetText("PvP HP \u00d71"); };
+                __instance.AddChild(hp);
+                hp.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom,Control.LayoutPresetMode.KeepSize);
+                hp.Position -= new Vector2(225,216);
+                hp.Released += _ => {
+                    if (agreement != null) return;
+                    hpMultiplier = (byte)(hpMultiplier % 4 + 1);
+                    hp.SetText($"PvP HP \u00d7{hpMultiplier}");
+                };
+            }
             duelButton = GD.Load<PackedScene>(ButtonScene).Instantiate<NPopupYesNoButton>();
             var quick = duelButton;
             quick.Ready += () => { quick.DisconnectHotkeys(); quick.SetText("Progressive Duel"); };
@@ -151,11 +168,11 @@ namespace SpireVersus.Integration
             ulong session = 0;
             if (service.Type == NetGameType.Host)
                 do { session = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)); } while (session == 0);
-            agreement = new RaceAgreement(service, opponent, session, pvp, direct);
+            agreement = new RaceAgreement(service, opponent, session, pvp, direct,hpMultiplier);
             var selected = direct ? duelButton : pvp ? pvpButton : button;
             agreement.Agreed += () =>
             {
-                if (direct) progressive = new ProgressiveDuel((Control)button.GetParent(),button.GetNode<Label>("Visuals/Label"),lobby,opponent,agreement.Session);
+                if (direct) progressive = new ProgressiveDuel((Control)button.GetParent(),button.GetNode<Label>("Visuals/Label"),lobby,opponent,agreement.Session,agreement.HpMultiplier);
                 else selected.SetText(pvp ? "PvP ready" : "Race ready");
             };
             selected.SetText("Waiting");
@@ -248,7 +265,7 @@ namespace SpireVersus.Integration
                 checkpointSurface = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
                 overlay.AddChild(checkpointSurface);
                 checkpointSurface.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-                checkpoints = new CheckpointSession(service, opponent, agreement.Session, checkpointSurface, progress);
+                checkpoints = new CheckpointSession(service, opponent, agreement.Session, checkpointSurface, progress) { HpMultiplier=agreement.HpMultiplier };
             }
             service.Disconnected += OnDisconnect;
             if (service is INetHostGameService host) host.ClientDisconnected += OnPeerLeft;
@@ -348,6 +365,8 @@ namespace SpireVersus.Integration
             progressive?.Dispose(); progressive = null;
             checkpoints?.Dispose(); checkpoints = null; crossing = null; checkpointSurface = null;
             CloseDuel();
+            if (GodotObject.IsInstanceValid(healthButton)) healthButton.QueueFree();
+            healthButton=null;
             if (GodotObject.IsInstanceValid(pvpButton)) pvpButton.QueueFree();
             pvpButton = null;
             if (GodotObject.IsInstanceValid(duelButton)) duelButton.QueueFree();

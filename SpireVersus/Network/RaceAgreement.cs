@@ -10,7 +10,7 @@ namespace SpireVersus.Network
 
     public struct RaceLobbyMessage : INetMessage
     {
-        public byte Protocol;
+        public byte Protocol, HpMultiplier;
         public ulong Session;
         public LobbyStep Step;
         public bool Checkpoints, Progressive;
@@ -22,13 +22,13 @@ namespace SpireVersus.Network
         {
             w.WriteByte(Protocol);
             w.WriteULong(Session);
-            w.WriteByte((byte)Step); w.WriteBool(Checkpoints); w.WriteBool(Progressive);
+            w.WriteByte((byte)Step); w.WriteBool(Checkpoints); w.WriteBool(Progressive); w.WriteByte(HpMultiplier);
         }
         public void Deserialize(PacketReader r)
         {
             Protocol = r.ReadByte();
             Session = r.ReadULong();
-            Step = (LobbyStep)r.ReadByte(); Checkpoints = r.ReadBool(); Progressive = r.ReadBool();
+            Step = (LobbyStep)r.ReadByte(); Checkpoints = r.ReadBool(); Progressive = r.ReadBool(); HpMultiplier = r.ReadByte();
         }
     }
 
@@ -43,15 +43,18 @@ namespace SpireVersus.Network
         public ulong Session => session;
         public bool Checkpoints { get; }
         public bool Progressive { get; }
+        public byte HpMultiplier { get; private set; }
         private bool offered;
         private bool disposed;
         public RaceLink Link { get; private set; }
         public bool Ready { get; private set; }
         public event Action Agreed;
 
-        public RaceAgreement(INetGameService service, ulong peer, ulong hostSession, bool checkpoints = false, bool progressive = false)
+        public RaceAgreement(INetGameService service, ulong peer, ulong hostSession, bool checkpoints = false, bool progressive = false, byte hpMultiplier = 1)
         {
             this.service = service ?? throw new ArgumentNullException(nameof(service));
+            if (!Combat.PvpHealth.Valid(hpMultiplier)) throw new ArgumentOutOfRangeException(nameof(hpMultiplier));
+            HpMultiplier = checkpoints || progressive ? hpMultiplier : (byte)1;
             Checkpoints = checkpoints;
             Progressive = progressive;
             host = service.Type == NetGameType.Host;
@@ -70,11 +73,13 @@ namespace SpireVersus.Network
 
         private void Send(LobbyStep step, ulong id) =>
             service.SendMessage(new RaceLobbyMessage { Protocol = ProgressMessage.CurrentProtocol,
-                Session = id, Step = step, Checkpoints = Checkpoints, Progressive = Progressive }, peer);
+                Session = id, Step = step, Checkpoints = Checkpoints, Progressive = Progressive, HpMultiplier = HpMultiplier }, peer);
 
         private void Receive(RaceLobbyMessage m, ulong sender)
         {
             if (disposed || sender != peer || m.Checkpoints != Checkpoints || m.Progressive != Progressive || m.Protocol != ProgressMessage.CurrentProtocol) return;
+            if (!Combat.PvpHealth.Valid(m.HpMultiplier) || (!Checkpoints && !Progressive && m.HpMultiplier != 1)) return;
+            if (m.Step != LobbyStep.Listening && (host || session != 0) && HpMultiplier != m.HpMultiplier) return;
             if (host && m.Step == LobbyStep.Listening && m.Session == 0 && !Ready)
             {
                 Link ??= new RaceLink(service, peer, session);
@@ -84,6 +89,7 @@ namespace SpireVersus.Network
             else if (!host && m.Step == LobbyStep.Offer && m.Session != 0 && !Ready &&
                      (session == 0 || session == m.Session))
             {
+                HpMultiplier = m.HpMultiplier;
                 session = m.Session;
                 Link ??= new RaceLink(service, peer, session);
                 Send(LobbyStep.Accepted, session);

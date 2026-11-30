@@ -120,7 +120,22 @@ namespace SpireVersus.Integration
         public static NativeDuelEffects FromCheckpoint(CheckpointPlayer a, ulong hostId, CheckpointPlayer b, ulong clientId)
         {
             if (hostId == clientId) throw new ArgumentException("Duplicate checkpoint peer.");
-            return new NativeDuelEffects(a.Restore(hostId), b.Restore(clientId), 0, true);
+            return FromScaledCheckpoint(a,hostId,b,clientId,1);
+        }
+
+        public static NativeDuelEffects FromScaledCheckpoint(CheckpointPlayer a,ulong hostId,CheckpointPlayer b,ulong clientId,int multiplier)
+        {
+            if (hostId == clientId) throw new ArgumentException("Duplicate checkpoint peer.");
+            Player Restore(CheckpointPlayer snapshot,ulong id)
+            {
+                var player = snapshot.Restore(id);
+                var body = player.Creature;
+                int hp = PvpHealth.Scale(body.CurrentHp,multiplier);
+                body.SetMaxHpInternal(PvpHealth.Scale(body.MaxHp,multiplier));
+                body.SetCurrentHpInternal(hp);
+                return player;
+            }
+            return new NativeDuelEffects(Restore(a,hostId),Restore(b,clientId),0,true);
         }
 
         private NativeDuelEffects(Player host, Player client, int hp, bool checkpoint)

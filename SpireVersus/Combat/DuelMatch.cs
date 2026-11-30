@@ -17,6 +17,7 @@ namespace SpireVersus.Combat
         public long Revision { get; private set; }
         public int Lives(int player) => lives[player];
         public int Health(int player) => health[player];
+        internal string IntentFor(int player) => incoming[player].FormatIntent();
         public int PendingHits(int player) => incoming[player].Count;
 
         public DuelMatch(int startingLives, int initialStarter)

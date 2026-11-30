@@ -29,6 +29,7 @@ namespace SpireVersus.Integration
         private bool roundScheduled;
         public bool Stopped => stopped;
         public string Status { get; private set; }
+        internal byte HpMultiplier { get; init; } = 1;
         private readonly bool progressive;
         private bool Host => net.Type == NetGameType.Host;
 
@@ -84,7 +85,7 @@ namespace SpireVersus.Integration
                 QuickDuel game = null;
                 if (Host)
                 {
-                    var effects = NativeDuelEffects.FromCheckpoint(local, net.NetId, remote, peer);
+                    var effects = NativeDuelEffects.FromScaledCheckpoint(local, net.NetId, remote, peer,HpMultiplier);
                     game = new QuickDuel(new Random(),series.Starter,1,1,0,1,1,effects,effects);
                 }
                 fight = new DuelLink(net,peer,nonce,game,nonce);

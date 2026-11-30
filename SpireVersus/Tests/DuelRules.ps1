@@ -132,3 +132,9 @@ $deck.Discard(2,$false)
 $null=$deck.AddGenerated('Strike',102,'Draw',$true)
 if ($deck.DrawCards(1) -ne 1 -or $deck.Indices[2] -ne 102) { throw 'Generated top draw identity' }
 'Passed generated instance identity, hand capacity and top-of-draw placement.'
+
+$q = [SpireVersus.Combat.IncomingAttacks]::new()
+foreach ($n in 6,6,8,6) { $q.Enqueue(0,$n) }
+if ($q.FormatIntent() -ne ('6' + [char]0xD7 + '2 + 8 + 6')) { throw 'Lost hit order' }
+if ([SpireVersus.Combat.PvpHealth]::Scale(39,3) -ne 117 -or [SpireVersus.Combat.PvpHealth]::Valid(0)) { throw 'HP multiplier' }
+'Passed ordered intent formatting and PvP HP scaling.'

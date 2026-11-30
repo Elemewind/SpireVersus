@@ -250,6 +250,7 @@ namespace SpireVersus.Combat
         public int Block(int seat) => creatures?.Block(seat) ?? blocks[seat];
         public int Upgrade(int seat, int slot) => Card(seat,slot) == DuelCard.Empty ? 0 :
             roster?.Upgrade(seat,decks[seat].Indices[slot]) ?? 0;
+        public string IntentFor(int seat) => match.IntentFor(seat);
         public int Incoming(int seat) => intentions[seat];
         public DuelCard Card(int seat, int slot) => decks[seat].Hand[slot];
 

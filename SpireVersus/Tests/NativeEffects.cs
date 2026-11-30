@@ -257,6 +257,31 @@ class Harness {
        cases++;
    }
    Console.WriteLine($"{cases} base/upgraded checkpoint card cases passed.");
+   // Exercise the settlement handlers directly without admitting their models to public decks.
+   foreach (var canonical in new CardModel[]{ModelDb.Card<BlightStrike>(),ModelDb.Card<Feed>(),ModelDb.Card<HandOfGreed>()})
+   foreach (bool lethal in new[]{false,true})
+   {
+       var subject=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+       var actors=(Player[])AccessTools.Field(type,"players").GetValue(subject);
+       var owner=actors[0];
+       var victim=actors[1].Creature;
+       victim.SetCurrentHpInternal(lethal ? 2 : 20);
+       subject.GainBlock(1,3);
+       var card=canonical.ToMutable();
+       card.Owner=owner;
+       var play=(MegaCrit.Sts2.Core.Entities.Cards.CardPlay)AccessTools.Method(type,"CreatePlay")
+           .Invoke(subject,new object[]{owner,card,1});
+       var command=MegaCrit.Sts2.Core.Commands.DamageCmd.Attack(7).FromCard(card,play).Targeting(victim);
+       int max=owner.Creature.MaxHp, gold=owner.Gold;
+       AccessTools.Method(type,"SettleAttack").Invoke(subject,new object[]{0,command,victim,card,7,true});
+       if(victim.CurrentHp!=(lethal ? 0 : 16) || victim.Block!=0 ||
+           owner.Creature.MaxHp!=max+(lethal && card is Feed ? card.DynamicVars.MaxHp.IntValue : 0) ||
+           owner.Gold!=gold+(lethal && card is HandOfGreed ? card.DynamicVars["Gold"].IntValue : 0) ||
+           victim.GetPowerAmount<MegaCrit.Sts2.Core.Models.Powers.DoomPower>()!=(card is BlightStrike && !lethal ? 7 : 0))
+           throw new Exception($"Unexpected settlement for {card.Id}, lethal={lethal}");
+   }
+   if (!originalSnapshot.SequenceEqual((byte[])AccessTools.Method(typeof(CheckpointPlayer),"Export")
+       .Invoke(CheckpointPlayer.Capture(original),null))) throw new Exception("Settlement reward escaped checkpoint");
    // Authorized-runtime probe only. Production does not call the wrapper on an idle manager.
    var probe=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
    var probeGame=new QuickDuel(new Random(5),0,1,1,0,1,1,probe,(ICheckpointDeck)probe);

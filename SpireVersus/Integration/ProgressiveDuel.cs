@@ -26,7 +26,7 @@ namespace SpireVersus.Integration
         private readonly List<CardModel> pool = new();
         private bool closed, drafted;
 
-        public ProgressiveDuel(Control screen, Label template, StartRunLobby lobby, ulong peer, ulong id)
+        public ProgressiveDuel(Control screen, Label template, StartRunLobby lobby, ulong peer, ulong id, byte hpMultiplier = 1)
         {
             string seed = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             player = lobby.GeneratePlayers(seed).Single(p => p.NetId == lobby.NetService.NetId);
@@ -47,7 +47,7 @@ namespace SpireVersus.Integration
             prompt.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterTop);
             prompt.OffsetLeft=-470; prompt.OffsetRight=470; prompt.OffsetTop=100; prompt.OffsetBottom=200;
             prompt.HorizontalAlignment=HorizontalAlignment.Center;
-            session = new CheckpointSession(lobby.NetService,peer,id,root,prompt,true);
+            session = new CheckpointSession(lobby.NetService,peer,id,root,prompt,true) { HpMultiplier=hpMultiplier };
             Choices("Prepare your deck",new[]{"Drafted","Constructed","Randomized"},index =>
             {
                 drafted = index == 0;
