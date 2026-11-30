@@ -1,4 +1,6 @@
-param([Parameter(Mandatory)][string]$GameDir,[switch]$Summary,[string[]]$CandidateDependencies)
+param([Parameter(Mandatory)][string]$GameDir,[switch]$Summary,[string[]]$CandidateDependencies,
+    [ValidateSet('Cards','Relics','Potions','Powers','Enchantments','Afflictions','Characters','Monsters')]
+    [string[]]$CandidateFamilies=@('Cards'))
 $dll=Join-Path $GameDir data_sts2_windows_x86_64/sts2.dll
 $f=[IO.File]::OpenRead($dll)
 $p=[Reflection.PortableExecutable.PEReader]::new($f)
@@ -52,7 +54,7 @@ if ($CandidateDependencies) {
     # Candidates are inputs to isolated tests. Empty or unclassified profiles cannot establish compatibility.
     $rows = @($rows | Where-Object {
         $requirements = @($_.Dependencies -split ',' | Where-Object { $_ })
-        $_.Family -eq 'Cards' -and $requirements.Count -gt 0 -and
+        $_.Family -in $CandidateFamilies -and $requirements.Count -gt 0 -and
             @($requirements | Where-Object { $_ -notin $CandidateDependencies }).Count -eq 0
     })
 }

@@ -152,8 +152,11 @@ namespace SpireVersus.Integration
 
         private readonly PotionModel[] potions = new PotionModel[2];
         private bool testAdditionalPotions;
-        private PotionModel NextPotion(Player player) => player.Potions.FirstOrDefault(item =>
-            item is BlockPotion || (testAdditionalPotions && item is DexterityPotion or StarPotion));
+        private bool Candidate(AbstractModel model) => model != null && candidateTypes?.Contains(model.GetType()) == true;
+        private bool EligiblePotion(PotionModel item) =>
+            item is BlockPotion || (testAdditionalPotions && item is DexterityPotion or StarPotion) ||
+            (Candidate(item) && item.TargetType is TargetType.Self or TargetType.AnyEnemy);
+        private PotionModel NextPotion(Player player) => player.Potions.FirstOrDefault(EligiblePotion);
 
         internal void EnablePotionRegression()
         {
@@ -171,7 +174,8 @@ namespace SpireVersus.Integration
 
         private bool Eligible(CardModel card) => ModelTypes.TryGetValue(card.GetType(),out var id) &&
             (Enum.IsDefined(id) || (candidateTypes?.Contains(card.GetType()) ?? false)) &&
-            (regressionAttachments || (card.Enchantment == null && card.Affliction == null));
+            (regressionAttachments || ((card.Enchantment == null || Candidate(card.Enchantment)) &&
+             (card.Affliction == null || Candidate(card.Affliction))));
         private readonly bool[] opened = new bool[2];
         private readonly CombatState combat = new CombatState();
         private int seat;
@@ -242,9 +246,9 @@ namespace SpireVersus.Integration
                         return instance;
                     }).ToArray();
                     var skipped = p.Deck.Cards.Where(c => !Eligible(c)).Select(c => c.Id.ToString())
-                        .Concat(p.Relics.Where(r => r is not Vajra and not DivineRight and not Anchor and not OddlySmoothStone)
+                        .Concat(p.Relics.Where(r => r is not Vajra and not DivineRight and not Anchor and not OddlySmoothStone && !Candidate(r))
                             .Select(r => r.Id.ToString()))
-                        .Concat(p.Potions.Where(item => item != null && item is not BlockPotion).Select(item => item.Id.ToString()))
+                        .Concat(p.Potions.Where(item => item != null && !EligiblePotion(item)).Select(item => item.Id.ToString()))
                         .Distinct().ToArray();
                     if (skipped.Length > 0)
                         MegaCrit.Sts2.Core.Logging.Log.Warn($"Spire Versus seat {actor}: limited duel compatibility for {string.Join(", ", skipped)}");
@@ -658,6 +662,8 @@ namespace SpireVersus.Integration
         private static bool ApplyPower(PowerModel power, Creature target, decimal amount, ref Task __result)
         {
             if (current == null || (current.Body != target && current.players[1-current.seat].Creature != target)) return true;
+            if (current.Candidate(power) && power is not DoomPower and not DexterityPower and not StrengthPower and not PoisonPower)
+                return true; // Exercise native stacking and callbacks inside the isolated candidate fixture.
             if (power is DoomPower && amount == 0) { __result = Task.CompletedTask; return false; }
             if (power is not DoomPower && power is not DexterityPower && power is not StrengthPower && power is not PoisonPower) throw new InvalidOperationException("Unsupported duel power.");
             var existing = target.Powers.FirstOrDefault(p=>p.GetType()==power.GetType());
@@ -762,8 +768,8 @@ namespace SpireVersus.Integration
             {
                 foreach (var owned in p.Relics)
                 {
-                    if (owned is OddlySmoothStone || owned is Vajra || owned is DivineRight) Within(actor, () => owned.AfterRoomEntered(room));
-                    if (owned is Anchor) Within(actor, () => owned.BeforeCombatStart());
+                    if (owned is OddlySmoothStone || owned is Vajra || owned is DivineRight || Candidate(owned)) Within(actor, () => owned.AfterRoomEntered(room));
+                    if (owned is Anchor || Candidate(owned)) Within(actor, () => owned.BeforeCombatStart());
                 }
                 return;
             }
@@ -782,7 +788,8 @@ namespace SpireVersus.Integration
         {
             var p = players[actor];
             var item = potions[actor] ?? throw new InvalidOperationException("Potion already used.");
-            Within(actor, () => (Task)Use.Invoke(item, new object[] { choices, p.Creature }));
+            var target = item.TargetType == TargetType.AnyEnemy ? players[1-actor].Creature : p.Creature;
+            Within(actor, () => (Task)Use.Invoke(item, new object[] { choices, target }));
             if (checkpoint) p.DiscardPotionInternal(item, true);
             potions[actor] = checkpoint ? NextPotion(p) : null;
         }

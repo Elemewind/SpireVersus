@@ -294,11 +294,12 @@ class Harness {
        throw new Exception("Expired Retain did not discard");
    foreach (var potion in new PotionModel[]{ ModelDb.Potion<DexterityPotion>(),ModelDb.Potion<StarPotion>() })
    {
-       var potionFx=(IDuelEffects)type.GetMethod("FromCheckpoint").Invoke(null,new object[]{saved,11ul,saved,22ul});
+       var donor=saved.Restore(11);
+       foreach(var existing in donor.Potions.Where(item=>item!=null).ToArray()) donor.DiscardPotionInternal(existing,true);
+       donor.AddPotionInternal(potion.ToMutable(),0,true);
+       var potionFx=(IDuelEffects)AccessTools.Method(type,"ForCatalogRegression").Invoke(null,
+           new object[]{CheckpointPlayer.Capture(donor),saved,new[]{potion.GetType()}});
        var actor=((Player[])AccessTools.Field(type,"players").GetValue(potionFx))[0];
-       foreach(var existing in actor.Potions.Where(item=>item!=null).ToArray()) actor.DiscardPotionInternal(existing,true);
-       actor.AddPotionInternal(potion.ToMutable(),0,true);
-       AccessTools.Method(type,"EnablePotionRegression").Invoke(potionFx,null);
        int stars=potionFx.Stars(0);
        potionFx.UsePotion(0);
        if(potionFx.HasPotion(0) || (potion is StarPotion && potionFx.Stars(0)<=stars) ||
