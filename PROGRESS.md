@@ -1,5 +1,27 @@
 # Spire Versus progress
 
+## 0.4.4 experimental — Illustrated mode cards and match setup
+
+Continues the 0.4.3 UI implementation at `204bc7cc8dff6f74a844a5b906af64319d5476a7` on `codex/spire-versus-native-ui`, targeting STS2 v0.114.0 public-beta (`a7b9a9c0`). The implementation commit is `ce22d1dcff1f1823c241b4b3e0f5430a83f5e20f`.
+
+The title menu is vanilla. Multiplayer adds Spire Versus as a third native selection panel beside Host and Join. It opens five illustrated native mode cards in the requested order. The card screen has no match settings. Each card opens configuration with its own portrait and detailed rules, applicable PvP or deck-preparation settings, Steam/LAN, Back, and Create Lobby. The screens share host settings across mode changes. At narrower widths the mode cards wrap and can scroll. The six temporary game textures are mapped independently in `Integration/VersusArtwork.cs`. See the [artwork replacement guide](SpireVersus/ARTWORK.md).
+
+The white rectangles in the 0.4.3 screenshots came from the shared white nine-patch drawn with default white style-box modulation behind light text. The equivalent native character panels apply a 50% black tint to the background only. Configuration uses that tint and the native cream and gold text colors. The old lobby backplate is gone. The character lobby now adds one outlined, noninteractive match caption below the native heading, with mode, transport, applicable lives and HP, and the LAN host address. Its existing roster, artwork, readiness controls and Invite behavior stay in place.
+
+Guests join from Multiplayer → Join and receive the host settings from the existing negotiation. Windows Direct IP is in the native Join screen. Android keeps the launcher's Join flow. Steam is the default. Creating a LAN lobby calls the existing native ENet path, and a bind failure keeps the user in configuration without falling back to Steam.
+
+| Check | Result |
+| --- | --- |
+| Build and packaging | Passed. Verified the packaged DLL matches the build and the ZIP includes the artwork guide. |
+| Startup and options | Passed on game .NET 9.0.7. Verified 35 hooks, duplicate-call protection and rollback, all five mode routes, optional settings, captions and six independent art slots. The game pack contains all six temporary textures at 378 × 288 and the native card and portrait scenes. |
+| Hook count | 0.4.3 replaced ten obsolete 0.4.2 menu hooks with one entry hook. All 33 lobby, run and combat hooks remained. 0.4.4 replaces that entry hook with the Multiplayer panel hook and adds the Windows Join UI hook. |
+| DuelRules, RaceLink, QuickDuel and native LAN handshake | Passed. Handshake and lobby regressions use simulated endpoints. NativeEffects compiled but its runtime phase was skipped under the documented isolation requirement. |
+| Live LAN and graphics | The installed 0.4.3 DLL matched its package. Its live game log showed a Blitz ENet listener bind and close on UDP 33771. 0.4.4 preserves that host path. The isolated Steamworks startup blocker still prevents new screenshots and live 0.4.4 lobby verification. Android connection remains unverified. |
+
+Retest **Multiplayer → Spire Versus**, the five cards and their configuration screens, Back, and the text-only character lobby first. Then host Blitz over LAN and run `Get-NetUDPEndpoint -LocalPort 33771` while the lobby is open and again after leaving. Join from Android using Multiplayer → Join if the listener is active. See the [installation guide](SpireVersus/INSTALL.md) and the [test checklist](SpireVersus/TESTING_CHECKLIST.md).
+
+Local package: `SpireVersus/artifacts/SpireVersus-0.4.4-ui-lan-experimental.zip`. SHA-256: `4C5984509051EB7DDBAB4521F2AF3BACA1DA5B23DCF0BCFA62359C8C6A78171C`.
+
 ## 0.4.3 experimental — Dedicated UI and LAN routing
 
 Continues from `1f70a478569f914907973433dba9715512d3aee9` on STS2 v0.114.0 public-beta (`a7b9a9c0`). Implementation commit `204bc7cc8dff6f74a844a5b906af64319d5476a7` is on `codex/spire-versus-native-ui`.
