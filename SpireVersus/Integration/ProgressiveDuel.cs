@@ -26,7 +26,8 @@ namespace SpireVersus.Integration
         private readonly List<CardModel> pool = new();
         private bool closed, drafted;
 
-        public ProgressiveDuel(Control screen, Label template, StartRunLobby lobby, ulong peer, ulong id, byte hpMultiplier = 1)
+        public ProgressiveDuel(Control screen, Label template, StartRunLobby lobby, ulong peer, ulong id, byte hpMultiplier = 1,
+            DuelPreparation preparation = DuelPreparation.ChooseInLobby)
         {
             string seed = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             player = lobby.GeneratePlayers(seed).Single(p => p.NetId == lobby.NetService.NetId);
@@ -48,17 +49,22 @@ namespace SpireVersus.Integration
             prompt.OffsetLeft=-470; prompt.OffsetRight=470; prompt.OffsetTop=100; prompt.OffsetBottom=200;
             prompt.HorizontalAlignment=HorizontalAlignment.Center;
             session = new CheckpointSession(lobby.NetService,peer,id,root,prompt,true) { HpMultiplier=hpMultiplier };
-            Choices("Prepare your deck",new[]{"Drafted","Constructed","Randomized"},index =>
+            if (preparation == DuelPreparation.ChooseInLobby)
+                Choices("Prepare your deck", new[] { "Drafted", "Constructed", "Randomized" }, Prepare);
+            else
+                Prepare((int)preparation - 1);
+        }
+
+        private void Prepare(int index)
+        {
+            drafted = index == 0;
+            if (index < 2) PickCard();
+            else
             {
-                drafted = index == 0;
-                if (index < 2) PickCard();
-                else
-                {
-                    AddCard(pool[0]); AddCard(pool[1]);
-                    while (player.Deck.Cards.Count < 8) AddCard(pool[rng.Next(pool.Count)]);
-                    Equip(rng.Next(2)); Begin();
-                }
-            });
+                AddCard(pool[0]); AddCard(pool[1]);
+                while (player.Deck.Cards.Count < 8) AddCard(pool[rng.Next(pool.Count)]);
+                Equip(rng.Next(2)); Begin();
+            }
         }
 
         private void Choices(string title, string[] labels, Action<int> choose)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -24,13 +25,7 @@ internal static class StartupTest
 
     private static IEnumerable<Registration> ExpectedHooks()
     {
-        yield return new(typeof(NMultiplayerSubmenu), "_Ready", "VersusMenu", "AddPanel", false);
-        yield return new(typeof(NMultiplayerSubmenu), "OnSubmenuShown", "VersusMenu", "Clear", true);
-        yield return new(typeof(NMultiplayerSubmenu), "OnHostPressed", "VersusMenu", "Clear", true);
-        yield return new(typeof(NMultiplayerHostSubmenu), "OnSubmenuOpened", "VersusMenu", "RestoreModes", true);
-        yield return new(typeof(NMultiplayerHostSubmenu), "OnSubmenuOpened", "VersusMenu", "ShowModes", false);
-        foreach (var mode in new[] { "Standard", "Blitz", "Daily", "Dread", "Custom" })
-            yield return new(typeof(NMultiplayerHostSubmenu), $"On{mode}Pressed", "VersusMenu", "Select", true);
+        yield return new(typeof(NMainMenu), "ConnectMainMenuTextButtonFocusLogic", "VersusMenu", "AddEntry", true);
 
         foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
         {
@@ -130,6 +125,43 @@ internal static class StartupTest
         finally { other.Unpatch(first, HarmonyPatchType.All, other.Id); }
     }
 
+    private static void VerifyModeOptions()
+    {
+        var assembly = typeof(RaceController).Assembly;
+        var mode = assembly.GetType("SpireVersus.Integration.VersusMode", true);
+        var options = assembly.GetType("SpireVersus.Integration.VersusLobbyOptions", true);
+        var settings = Activator.CreateInstance(options);
+        object Read(object instance, string name) => instance.GetType().GetProperty(name).GetValue(instance);
+        void Write(string name, object value) => options.GetProperty(name).SetValue(settings, value);
+        object Snapshot() => options.GetMethod("ForHost").Invoke(settings, null);
+
+        if (Read(settings, "Transport").ToString() != "Steam")
+            throw new InvalidOperationException("Steam must be the default.");
+        Write("Transport", Enum.Parse(options.GetProperty("Transport").PropertyType, "Lan"));
+        Write("HpMultiplier", (byte)3);
+        Write("Preparation", Enum.Parse(options.GetProperty("Preparation").PropertyType, "Constructed"));
+
+        var expected = new[] { "Standard Race", "Blitz Race", "Standard PvP", "Blitz PvP", "Progressive Duel" };
+        var available = ((IEnumerable)mode.GetField("All").GetValue(null)).Cast<object>().ToArray();
+        if (available.Length != expected.Length)
+            throw new InvalidOperationException("Expected five public modes.");
+        for (int i = 0; i < available.Length; i++)
+        {
+            Write("Mode", available[i]);
+            var snapshot = Snapshot();
+            var selected = Read(snapshot, "Mode");
+            var name = (string)Read(selected, "Title");
+            var description = (string)Read(selected, "Description");
+            if (name != expected[i] || string.IsNullOrWhiteSpace(description) ||
+                Read(selected, "GameMode").ToString() != (i is 1 or 3 ? "Blitz" : "Standard") ||
+                (bool)Read(selected, "Checkpoints") != (i is 2 or 3) || (bool)Read(selected, "Progressive") != (i == 4) ||
+                Read(snapshot, "Transport").ToString() != "Lan" || (byte)Read(snapshot, "HpMultiplier") != (i < 2 ? 1 : 3) ||
+                Read(snapshot, "Preparation").ToString() != (i == 4 ? "Constructed" : "ChooseInLobby"))
+                throw new InvalidOperationException($"Incorrect route or settings for {name}.");
+        }
+        Console.WriteLine("Passed all five mode routes, Steam default, LAN selection across mode changes and applicable settings.");
+    }
+
     public static int Main()
     {
         try
@@ -142,6 +174,7 @@ internal static class StartupTest
             RaceController.Initialize();
             VerifyHooks(expected);
             VerifyRollback();
+            VerifyModeOptions();
             Console.WriteLine($"Passed startup on {RuntimeInformation.FrameworkDescription} with {expected.Length} required hooks, no duplicate registrations and owner-scoped rollback.");
             LanHandshake.Verify();
             return 0;

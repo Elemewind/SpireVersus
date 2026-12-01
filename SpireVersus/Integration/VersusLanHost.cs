@@ -1,8 +1,13 @@
 using System;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using RandomNumberGenerator = System.Security.Cryptography.RandomNumberGenerator;
 using Godot;
-using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
+using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Multiplayer;
+using MegaCrit.Sts2.Core.Multiplayer.Connection;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens.Blitz;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
@@ -13,25 +18,60 @@ namespace SpireVersus.Integration
 {
     internal static class VersusLanHost
     {
-        // Match the Android launcher's native LAN join default.
         internal const ushort Port = 33771;
         private const int Capacity = 2;
-        internal static void Start(NMultiplayerHostSubmenu screen, GameMode mode)
+        private static readonly Lazy<ulong> clientId = new(NewClientId);
+
+        internal static ENetClientConnectionInitializer Client(string address) => new(clientId.Value, address, Port);
+
+        private static ulong NewClientId()
         {
-            // Use the same screen state that native StartHost passes to StartHostAsync.
-            var loadingOverlay = (Control)AccessTools.DeclaredField(typeof(NMultiplayerHostSubmenu), "_loadingOverlay").GetValue(screen);
-            var stack = (NSubmenuStack)AccessTools.DeclaredField(typeof(NSubmenu), "_stack").GetValue(screen);
+            ulong id;
+            do { id = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)) & 0x7FFFFFFFFFFFFFFF; } while (id <= 1);
+            return id;
+        }
+
+        internal static string AddressText()
+        {
+            try
+            {
+                var addresses = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up &&
+                        adapter.NetworkInterfaceType is not NetworkInterfaceType.Loopback and not NetworkInterfaceType.Tunnel)
+                    .Select(adapter => adapter.GetIPProperties())
+                    .OrderByDescending(properties => properties.GatewayAddresses.Any(gateway => gateway.Address.AddressFamily == AddressFamily.InterNetwork))
+                    .SelectMany(properties => properties.UnicastAddresses)
+                    .Where(address => address.Address.AddressFamily == AddressFamily.InterNetwork)
+                    .Select(address => $"{address.Address}:{Port}").Distinct().Take(3).ToArray();
+                if (addresses.Length != 0) return string.Join("  ·  ", addresses);
+            }
+            catch (NetworkInformationException error)
+            {
+                Log.Warn($"[Spire Versus] Could not enumerate local LAN addresses: {error.Message}");
+            }
+            return $"Check your local IPv4 address · UDP {Port}";
+        }
+
+        internal static void Start(GameMode mode, Control loadingOverlay, NSubmenuStack stack)
+        {
             NetHostGameService service = null;
-            loadingOverlay.Visible = true;
+            bool attached = false;
+            loadingOverlay.Show();
+            Log.Info($"[Spire Versus] Create Lobby: LAN / Direct IP, {mode}, UDP {Port}.");
             try
             {
                 service = new NetHostGameService(PeerVersionInfo.LocalDefault());
                 if (service.StartENetHost(Port, Capacity) is NetErrorInfo error)
                 {
-                    VersusMenu.ClearPendingHost();
+                    Log.Error($"[Spire Versus] LAN listener failed on UDP {Port}: {error}");
                     NModalContainer.Instance.Add(NErrorPopup.Create(error));
                     return;
                 }
+                if (!service.IsConnected)
+                    throw new InvalidOperationException("The native host returned without an active ENet listener.");
+
+                service.Disconnected += _ => Log.Info($"[Spire Versus] LAN listener closed on UDP {Port}.");
+                Log.Info($"[Spire Versus] LAN listener active on UDP {Port}. Join at {AddressText()}.");
 
                 switch (mode)
                 {
@@ -48,17 +88,19 @@ namespace SpireVersus.Integration
                     default:
                         throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unsupported Versus LAN lobby mode.");
                 }
-                Console.WriteLine($"[Spire Versus] LAN lobby listening on UDP {Port}.");
+                attached = true;
             }
             catch (Exception error)
             {
-                VersusMenu.ClearPendingHost();
-                if (service?.IsConnected == true) service.Disconnect(NetError.Quit, false);
-                Console.Error.WriteLine($"[Spire Versus] Could not start LAN host on UDP {Port}.\n{error}");
+                Log.Error($"[Spire Versus] LAN lobby creation failed on UDP {Port}: {error}");
                 NModalContainer.Instance.Add(NErrorPopup.Create(
                     "Could not start a Versus LAN lobby", $"Check UDP {Port} and try again.", showReportBugButton: false));
             }
-            finally { loadingOverlay.Visible = false; }
+            finally
+            {
+                if (!attached && service?.IsConnected == true) service.Disconnect(NetError.Quit, false);
+                loadingOverlay.Hide();
+            }
         }
     }
 }
