@@ -1,0 +1,11 @@
+.godot/
+bin/
+obj/
+dist/
+local.props
+.vs/
+.idea/
+*.user
+*.dll
+*.pdb
+*.pck
