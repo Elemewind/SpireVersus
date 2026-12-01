@@ -15,31 +15,31 @@ namespace SpireVersus.Integration
         {
             startSteam = StartupHooks.RequireDeclared(typeof(NMultiplayerHostSubmenu), "StartHostAsync",
                 typeof(GameMode), typeof(bool), typeof(Control), typeof(NSubmenuStack));
-            var target = StartupHooks.RequireDeclared(typeof(NMainMenu), "ConnectMainMenuTextButtonFocusLogic");
+            var target = StartupHooks.RequireDeclared(typeof(NMultiplayerSubmenu), "_Ready");
             hooks.Add(target, typeof(VersusMenu), nameof(AddEntry), true);
+            hooks.Add(StartupHooks.RequireDeclared(typeof(NJoinFriendScreen), "_Ready"),
+                typeof(VersusDesktopJoin), nameof(VersusDesktopJoin.AddControls), false);
         }
 
-        private static void AddEntry(NMainMenu __instance, NMainMenuTextButton ____multiplayerButton)
+        private static void AddEntry(NMultiplayerSubmenu __instance)
         {
-            var buttons = ____multiplayerButton.GetParent();
-            if (buttons.HasNode("SpireVersusButton")) return;
-            var entry = (NMainMenuTextButton)____multiplayerButton.Duplicate((int)(Node.DuplicateFlags.Scripts | Node.DuplicateFlags.UseInstantiation));
-            entry.Name = "SpireVersusButton";
-            buttons.AddChild(entry);
-            buttons.MoveChild(entry, ____multiplayerButton.GetIndex() + 1);
-            entry.GetNode<Label>("Label").Text = "Spire Versus";
-            VersusScreen screen = null;
+            var buttons = __instance.GetNode<HBoxContainer>("ButtonContainer");
+            if (buttons.HasNode("SpireVersusPanel")) return;
+            var entry = VersusUi.SelectionPanel(buttons, "SpireVersusPanel", "Spire Versus",
+                "Challenge another player in competitive races and PvP battles.", VersusArt.Multiplayer);
+            VersusModeScreen screen = null;
             entry.Released += _ =>
             {
+                var stack = (NSubmenuStack)HarmonyLib.AccessTools.DeclaredField(typeof(NSubmenu), "_stack").GetValue(__instance);
                 if (!GodotObject.IsInstanceValid(screen))
                 {
-                    screen = new VersusScreen(__instance.SubmenuStack) { Name = "SpireVersusScreen", Visible = false };
-                    __instance.SubmenuStack.AddChild(screen);
+                    screen = new VersusModeScreen(stack) { Name = "SpireVersusModes", Visible = false };
                     screen.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+                    stack.AddChild(screen);
                     screen.EnsureBuilt();
                 }
-                if (!__instance.SubmenuStack.SubmenusOpen)
-                    __instance.SubmenuStack.Push(screen);
+                if (__instance.Visible && !screen.Visible)
+                    stack.Push(screen);
             };
         }
 

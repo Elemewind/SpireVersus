@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $manifest = Get-Content "$PSScriptRoot/SpireVersus.json" -Raw | ConvertFrom-Json
 $dist = Join-Path $PSScriptRoot artifacts
 $zip = Join-Path $dist ("SpireVersus-{0}-ui-lan-experimental.zip" -f $manifest.version)
-$files = @('SpireVersus.dll', 'SpireVersus.json', 'INSTALL.md', 'TESTING_CHECKLIST.md')
-$inputs = "$dist/SpireVersus.dll", "$dist/SpireVersus.json", "$PSScriptRoot/INSTALL.md", "$PSScriptRoot/TESTING_CHECKLIST.md"
+$files = @('SpireVersus.dll', 'SpireVersus.json', 'INSTALL.md', 'TESTING_CHECKLIST.md', 'ARTWORK.md')
+$inputs = "$dist/SpireVersus.dll", "$dist/SpireVersus.json", "$PSScriptRoot/INSTALL.md", "$PSScriptRoot/TESTING_CHECKLIST.md", "$PSScriptRoot/ARTWORK.md"
 Compress-Archive -LiteralPath $inputs -DestinationPath $zip -Force
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {

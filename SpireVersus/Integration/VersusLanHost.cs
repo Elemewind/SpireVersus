@@ -31,7 +31,7 @@ namespace SpireVersus.Integration
             return id;
         }
 
-        internal static string AddressText()
+        internal static string AddressText(int maxAddresses = 3)
         {
             try
             {
@@ -42,7 +42,7 @@ namespace SpireVersus.Integration
                     .OrderByDescending(properties => properties.GatewayAddresses.Any(gateway => gateway.Address.AddressFamily == AddressFamily.InterNetwork))
                     .SelectMany(properties => properties.UnicastAddresses)
                     .Where(address => address.Address.AddressFamily == AddressFamily.InterNetwork)
-                    .Select(address => $"{address.Address}:{Port}").Distinct().Take(3).ToArray();
+                    .Select(address => $"{address.Address}:{Port}").Distinct().Take(maxAddresses).ToArray();
                 if (addresses.Length != 0) return string.Join("  ·  ", addresses);
             }
             catch (NetworkInformationException error)

@@ -25,7 +25,8 @@ internal static class StartupTest
 
     private static IEnumerable<Registration> ExpectedHooks()
     {
-        yield return new(typeof(NMainMenu), "ConnectMainMenuTextButtonFocusLogic", "VersusMenu", "AddEntry", true);
+        yield return new(typeof(NMultiplayerSubmenu), "_Ready", "VersusMenu", "AddEntry", true);
+        yield return new(typeof(NJoinFriendScreen), "_Ready", "VersusDesktopJoin", "AddControls", false);
 
         foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
         {
@@ -130,6 +131,10 @@ internal static class StartupTest
         var assembly = typeof(RaceController).Assembly;
         var mode = assembly.GetType("SpireVersus.Integration.VersusMode", true);
         var options = assembly.GetType("SpireVersus.Integration.VersusLobbyOptions", true);
+        var artwork = assembly.GetType("SpireVersus.Integration.VersusArtwork", true);
+        var resourcePath = artwork.GetMethod("ResourcePath", BindingFlags.NonPublic | BindingFlags.Static);
+        var artSlots = new HashSet<string> { (string)resourcePath.Invoke(null,
+            new[] { Enum.Parse(resourcePath.GetParameters()[0].ParameterType, "Multiplayer") }) };
         var settings = Activator.CreateInstance(options);
         object Read(object instance, string name) => instance.GetType().GetProperty(name).GetValue(instance);
         void Write(string name, object value) => options.GetProperty(name).SetValue(settings, value);
@@ -152,14 +157,27 @@ internal static class StartupTest
             var selected = Read(snapshot, "Mode");
             var name = (string)Read(selected, "Title");
             var description = (string)Read(selected, "Description");
+            var art = (string)resourcePath.Invoke(null, new[] { Read(selected, "Art") });
             if (name != expected[i] || string.IsNullOrWhiteSpace(description) ||
+                string.IsNullOrWhiteSpace((string)Read(selected, "ShortDescription")) ||
+                !art.StartsWith("res://", StringComparison.Ordinal) || !artSlots.Add(art) ||
                 Read(selected, "GameMode").ToString() != (i is 1 or 3 ? "Blitz" : "Standard") ||
                 (bool)Read(selected, "Checkpoints") != (i is 2 or 3) || (bool)Read(selected, "Progressive") != (i == 4) ||
                 Read(snapshot, "Transport").ToString() != "Lan" || (byte)Read(snapshot, "HpMultiplier") != (i < 2 ? 1 : 3) ||
                 Read(snapshot, "Preparation").ToString() != (i == 4 ? "Constructed" : "ChooseInLobby"))
                 throw new InvalidOperationException($"Incorrect route or settings for {name}.");
+
+            string Summary(bool lan, string address) => (string)mode.GetMethod("LobbySummary")
+                .Invoke(selected, new object[] { lan, (byte)3, address });
+            string hostAddress = "192.0.2.1:33771";
+            string summary = Summary(true, hostAddress);
+            var settingsText = i < 2 ? "" : " · 3 Lives · 3× HP";
+            if (summary != $"{name}\nLAN{settingsText}\n{hostAddress}" ||
+                Summary(true, null) != $"{name}\nLAN{settingsText}" ||
+                Summary(false, hostAddress) != $"{name}\nSteam{settingsText}")
+                throw new InvalidOperationException($"Incorrect lobby caption for {name}.");
         }
-        Console.WriteLine("Passed all five mode routes, Steam default, LAN selection across mode changes and applicable settings.");
+        Console.WriteLine("Passed all five mode routes and captions, six independent artwork slots, Steam default and retained LAN settings.");
     }
 
     public static int Main()

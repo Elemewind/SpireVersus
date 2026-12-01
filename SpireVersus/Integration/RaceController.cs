@@ -26,11 +26,9 @@ namespace SpireVersus.Integration
     {
         private static StartRunLobby lobby;
         private static Control lobbyScreen;
-        private static Control lobbyPanel;
-        private static Label lobbyTitle, lobbyDetails;
+        private static Label lobbyLabel;
         private static VersusHostOptions hostOptions;
         private static string lobbyAddress;
-        private static (int Players, int Ready, bool Negotiated)? lastLobbyStatus;
         private static RaceAgreement agreement;
         private static ProgressiveDuel progressive;
         private static CheckpointSession checkpoints;
@@ -106,65 +104,45 @@ namespace SpireVersus.Integration
             lobbyScreen = __instance;
             hostOptions = options;
             if (hostOptions?.Transport == VersusTransport.Lan)
-                lobbyAddress = VersusLanHost.AddressText();
+                lobbyAddress = VersusLanHost.AddressText(1);
             RefreshLobby();
         }
 
-        private static void ShowLobbyPanel()
+        private static void RemoveLobbyLabel()
         {
-            if (lobbyPanel != null) return;
-            lobbyPanel = VersusUi.Parchment();
-            lobbyPanel.Name = "SpireVersusLobbyInfo";
-            lobbyScreen.AddChild(lobbyPanel);
-            lobbyPanel.AnchorLeft = .32f;
-            lobbyPanel.AnchorRight = .68f;
-            lobbyPanel.OffsetTop = 42;
-            lobbyPanel.OffsetBottom = 42;
-            var content = VersusUi.Column(3);
-            content.MouseFilter = Control.MouseFilterEnum.Ignore;
-            lobbyPanel.AddChild(content);
-            lobbyTitle = VersusUi.Text("", 29, true);
-            lobbyDetails = VersusUi.Text("", 21);
-            lobbyTitle.HorizontalAlignment = lobbyDetails.HorizontalAlignment = HorizontalAlignment.Center;
-            content.AddChild(lobbyTitle);
-            content.AddChild(lobbyDetails);
-        }
-
-        private static void RemoveLobbyPanel()
-        {
-            if (GodotObject.IsInstanceValid(lobbyPanel))
+            if (GodotObject.IsInstanceValid(lobbyLabel))
             {
-                lobbyPanel.Hide();
-                lobbyPanel.QueueFree();
+                lobbyLabel.Hide();
+                lobbyLabel.QueueFree();
             }
-            lobbyPanel = null;
-            lobbyTitle = lobbyDetails = null;
-            lastLobbyStatus = null;
+            lobbyLabel = null;
         }
 
         private static void RefreshLobby()
         {
-            bool negotiated = agreement?.Ready == true;
-            if (hostOptions == null && !negotiated)
+            if (hostOptions == null && agreement?.Ready != true)
             {
-                RemoveLobbyPanel();
+                RemoveLobbyLabel();
                 return;
             }
+            if (GodotObject.IsInstanceValid(lobbyLabel)) return;
 
-            var status = (lobby.Players.Count, lobby.Players.Count(player => player.isReady), negotiated);
-            if (lastLobbyStatus == status) return;
-            lastLobbyStatus = status;
-            ShowLobbyPanel();
             var mode = hostOptions?.Mode ?? VersusMode.FromLobby(lobby.GameMode, agreement.Checkpoints, agreement.Progressive);
             var hp = hostOptions?.HpMultiplier ?? agreement.HpMultiplier;
             bool lan = lobby.NetService.Platform == PlatformType.None;
-            string connection = lan ? "LAN / Direct IP" : "Steam";
-            if (lobbyAddress != null) connection += $" · Listening at {lobbyAddress}";
-            string ready = negotiated ? (mode.Progressive ? "Duel ready" : mode.Checkpoints ? "PvP ready" : "Race ready")
-                : status.Item1 < 2 ? "Waiting for opponent" : "Negotiating match";
-            lobbyTitle.Text = mode.Title;
-            lobbyDetails.Text = $"{connection}\n{status.Item1}/2 connected · {status.Item2}/2 ready · {ready}" +
-                (mode.HasDuel ? $"\nDuel HP ×{hp}" : "");
+            lobbyLabel = VersusUi.Text(mode.LobbySummary(lan, hp, lobbyAddress), 22);
+            lobbyLabel.Name = "SpireVersusMatchSummary";
+            lobbyLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            lobbyLabel.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, .85f));
+            lobbyLabel.AddThemeConstantOverride("outline_size", 7);
+
+            // Draw a short caption below the native act/Blitz heading without changing
+            // the player roster, invite button or character selection layout.
+            lobbyScreen.AddChild(lobbyLabel);
+            lobbyLabel.AnchorLeft = .35f;
+            lobbyLabel.AnchorRight = .65f;
+            lobbyLabel.OffsetTop = 224;
+            lobbyLabel.OffsetBottom = 224;
         }
 
         private static void OptIn()
@@ -181,7 +159,7 @@ namespace SpireVersus.Integration
             {
                 RefreshLobby();
                 if (agreement.Progressive)
-                    progressive = new ProgressiveDuel(lobbyScreen, lobbyDetails, lobby, opponent, agreement.Session,
+                    progressive = new ProgressiveDuel(lobbyScreen, lobbyLabel, lobby, opponent, agreement.Session,
                         agreement.HpMultiplier, hostOptions?.Preparation ?? DuelPreparation.ChooseInLobby);
             };
             if (service.Type == NetGameType.Host) agreement.Invite();
@@ -273,7 +251,7 @@ namespace SpireVersus.Integration
             service.Disconnected += OnDisconnect;
             if (service is INetHostGameService host) host.ClientDisconnected += OnPeerLeft;
             RefreshStatus();
-            RemoveLobbyPanel();
+            RemoveLobbyLabel();
             lobbyScreen = null;
             hostOptions = null;
             lobbyAddress = null;
@@ -376,7 +354,7 @@ namespace SpireVersus.Integration
         {
             progressive?.Dispose(); progressive = null;
             checkpoints?.Dispose(); checkpoints = null; crossing = null; checkpointSurface = null;
-            RemoveLobbyPanel();
+            RemoveLobbyLabel();
             if (pumping)
             {
                 tree.ProcessFrame -= Update;
