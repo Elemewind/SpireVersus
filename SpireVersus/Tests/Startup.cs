@@ -143,6 +143,7 @@ internal static class StartupTest
             VerifyHooks(expected);
             VerifyRollback();
             Console.WriteLine($"Passed startup on {RuntimeInformation.FrameworkDescription} with {expected.Length} required hooks, no duplicate registrations and owner-scoped rollback.");
+            LanHandshake.Verify();
             return 0;
         }
         catch (Exception error)

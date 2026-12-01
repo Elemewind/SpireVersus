@@ -14,7 +14,7 @@ namespace SpireVersus.Integration
         private static readonly string[] fields = {"_standardButton","_blitzButton","_dailyButton","_dreadButton","_customButton"};
         private static readonly string[] handlers = {"OnStandardPressed","OnBlitzPressed","OnDailyPressed","OnDreadPressed","OnCustomPressed"};
         private static readonly string[] titles = {"Standard Race","Blitz Race","Standard PvP","Blitz PvP","Progressive Duel"};
-        private static readonly ConditionalWeakTable<NMultiplayerHostSubmenu, PanelState[]> savedModes = new();
+        private static readonly ConditionalWeakTable<NMultiplayerHostSubmenu, ModeMenu> activeMenus = new();
         private static bool choosing;
         private static MethodInfo startHost;
         internal static int Pending { get; private set; } = -1;
@@ -62,12 +62,18 @@ namespace SpireVersus.Integration
         }
 
         private sealed record PanelState(NSubmenuButton Panel, string Title, bool DescriptionVisible, bool Visible, bool Enabled);
+        private sealed record ModeMenu(PanelState[] Panels, Control LanRow, CheckButton LanSwitch);
 
         private static void RestoreModes(NMultiplayerHostSubmenu __instance)
         {
-            if (!savedModes.TryGetValue(__instance, out var states)) return;
-            savedModes.Remove(__instance);
-            foreach (var state in states)
+            if (!activeMenus.TryGetValue(__instance, out var menu)) return;
+            activeMenus.Remove(__instance);
+            if (GodotObject.IsInstanceValid(menu.LanRow))
+            {
+                menu.LanRow.Hide();
+                menu.LanRow.QueueFree();
+            }
+            foreach (var state in menu.Panels)
             {
                 Title(state.Panel).Text = state.Title;
                 Description(state.Panel).Visible = state.DescriptionVisible;
@@ -88,15 +94,40 @@ namespace SpireVersus.Integration
                 panel.SetEnabled(true);
                 LabelPanel(panel, titles[i]);
             }
-            savedModes.Add(__instance, states);
+            CheckButton lan = null;
+            CenterContainer row = null;
+            if (OperatingSystem.IsWindows())
+            {
+                lan = new CheckButton { Text = $"Host over LAN (UDP {VersusLanHost.Port})" };
+                row = new CenterContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+                __instance.AddChild(row);
+                row.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomWide);
+                row.OffsetTop = -105;
+                row.OffsetBottom = -55;
+                row.AddChild(lan);
+            }
+            activeMenus.Add(__instance, new ModeMenu(states, row, lan));
         }
         private static bool Select(NMultiplayerHostSubmenu __instance,MethodBase __originalMethod)
         {
-            if (!choosing || !savedModes.TryGetValue(__instance, out _)) return true;
+            if (!choosing || !activeMenus.TryGetValue(__instance, out var menu)) return true;
             Pending=Array.IndexOf(handlers,__originalMethod.Name);
             var nativeMode=Pending==1 || Pending==3 ? GameMode.Blitz : GameMode.Standard;
-            startHost.Invoke(__instance, new object[] { nativeMode, false });
+            try
+            {
+                if (menu.LanSwitch?.ButtonPressed == true)
+                    VersusLanHost.Start(__instance, nativeMode);
+                else
+                    startHost.Invoke(__instance, new object[] { nativeMode, false });
+            }
+            catch
+            {
+                Pending = -1;
+                throw;
+            }
             return false;
         }
+
+        internal static void ClearPendingHost() => Pending = -1;
     }
 }
