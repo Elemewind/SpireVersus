@@ -2,6 +2,8 @@
 
 Target v0.114.0 (a7b9a9c0), Windows x64, .NET 9. The public 1v1 scope is Standard Race, Blitz Race, Standard PvP, Blitz PvP and Progressive Duel. Quick Duel remains an internal regression fixture.
 
+See [Milestone 1 progress](../PROGRESS.md) for the startup fix, current verification results and live test checklist.
+
 | Milestone | Status |
 | --- | --- |
 | Native multiplayer foundation and independent Standard/Blitz Race | Built, simulated two-peer regressions pass |

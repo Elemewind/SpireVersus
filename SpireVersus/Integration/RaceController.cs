@@ -13,6 +13,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens.Blitz;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Runs;
@@ -48,30 +49,45 @@ namespace SpireVersus.Integration
         private static CanvasLayer overlay;
         private static Label progress;
         private static bool interrupted, reportedEnd;
+        private static readonly object initializationLock = new();
+        private static bool initialized;
 
         public static void Initialize()
         {
-            var patches = new Harmony("SpireVersus.Race");
-            VersusMenu.Install(patches);
-            NativeDuelEffects.Install(patches);
-            foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
+            lock (initializationLock)
             {
-                Patch(patches, screen, "AfterInitialized", nameof(ShowOption), false);
-                Patch(patches, screen, "_Process", nameof(LobbyFrame), false);
-                Patch(patches, screen, "CleanUpLobby", nameof(LobbyClosed), false);
-                Patch(patches, screen, "OnEmbarkPressed", nameof(CanEmbark), true);
-            }
-            Patch(patches, typeof(NGame), nameof(NGame.StartNewMultiplayerRun), nameof(Launch), true);
-            Patch(patches, typeof(RunManager), "CleanUp", nameof(RunClosed), false);
-            Patch(patches, typeof(RunManager), "EnterNextAct", nameof(EnterNextAct), true);
-            Patch(patches, typeof(RunManager), "OnEnded", nameof(Ended), true);
-        }
+                if (initialized) return;
+                try
+                {
+                    var patches = new StartupHooks(new Harmony("SpireVersus.Race"));
+                    VersusMenu.RegisterHooks(patches);
+                    NativeDuelEffects.RegisterHooks(patches);
+                    foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
+                    {
+                        Register(screen, "AfterInitialized", nameof(ShowOption), false);
+                        Register(screen, "_Process", nameof(LobbyFrame), false, typeof(double));
+                        Register(screen, "CleanUpLobby", nameof(LobbyClosed), false, typeof(bool), typeof(NetError));
+                        Register(screen, "OnEmbarkPressed", nameof(CanEmbark), true, typeof(NButton));
+                    }
+                    Register(typeof(NGame), nameof(NGame.StartNewMultiplayerRun), nameof(Launch), true,
+                        typeof(List<Player>), typeof(StartRunLobby), typeof(bool), typeof(IReadOnlyList<ActModel>),
+                        typeof(IReadOnlyList<ModifierModel>), typeof(string), typeof(int), typeof(DateTimeOffset?));
+                    Register(typeof(RunManager), "CleanUp", nameof(RunClosed), false, typeof(bool));
+                    Register(typeof(RunManager), "EnterNextAct", nameof(EnterNextAct), true);
+                    Register(typeof(RunManager), "OnEnded", nameof(Ended), true, typeof(bool));
+                    patches.Apply();
+                    initialized = true;
 
-        private static void Patch(Harmony h, Type type, string method, string callback, bool before)
-        {
-            var target = AccessTools.DeclaredMethod(type, method) ?? throw new MissingMethodException(type.Name, method);
-            var hook = new HarmonyMethod(typeof(RaceController), callback);
-            h.Patch(target, before ? hook : null, before ? null : hook);
+                    void Register(Type type, string method, string callback, bool prefix, params Type[] parameters) =>
+                        patches.Add(StartupHooks.RequireDeclared(type, method, parameters), typeof(RaceController), callback, prefix);
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine($"[Spire Versus] Startup failed. Verify STS2 v0.114.0 (a7b9a9c0) and include this error in the test report.\n{error}");
+                    throw;
+                }
+                Console.WriteLine("[Spire Versus] Startup complete. Menu, lobby, run and duel hooks installed.");
+            }
         }
 
         private static StartRunLobby ScreenLobby(Control screen) => screen is NBlitzScreen blitz

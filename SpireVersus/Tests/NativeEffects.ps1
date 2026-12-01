@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$GameDir)
+param([Parameter(Mandatory)][string]$GameDir, [switch]$CompileOnly)
 $ErrorActionPreference = 'Stop'
 $testDir = $PSScriptRoot
 . "$testDir/../Build.ps1" $GameDir
@@ -15,5 +15,9 @@ try {
     $compiled = $harness.Emit($stream)
     if (!$compiled.Success) { throw ($compiled.Diagnostics -join [Environment]::NewLine) }
 } finally { $stream.Dispose() }
+if ($CompileOnly) {
+    'Compiled NativeEffectsTest.dll. Runtime execution skipped.'
+    return
+}
 python "$testDir/RunGameRuntime.py" $data $mod $testDll
 if ($LASTEXITCODE -ne 0) { throw "Native combat test exited with $LASTEXITCODE" }
