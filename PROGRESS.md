@@ -1,5 +1,28 @@
 # Spire Versus progress
 
+## 0.4.3 experimental — Dedicated UI and LAN routing
+
+Continues from `1f70a478569f914907973433dba9715512d3aee9` on STS2 v0.114.0 public-beta (`a7b9a9c0`). Implementation commit `204bc7cc8dff6f74a844a5b906af64319d5476a7` is on `codex/spire-versus-native-ui`.
+
+**What the live logs established.** The installed DLL and manifest matched the 0.4.2 build. The Windows session logged Steam host initialization and no ENet host startup, which explains the reported absence of UDP 33771. The log does not identify why the old toggle was ineffective. The networking investigation confirmed the desktop game exposes the same native ENet host and direct-IP join APIs used by the Android compatibility layer. The new Create Lobby action passes a snapshot of mode, transport, and settings directly to the selected transport. A failed LAN bind logs the native error and stays in setup. A successful bind logs its address and port, and native service disconnect logs closure.
+
+**UI decisions.** The UI investigation inspected the target game's title, settings tab, Back, loading overlay, and character selection scenes. The title entry duplicates the native Multiplayer text button and uses the game's existing focus and reticle registration. The dedicated submenu uses native settings tabs, Back, action buttons, loading overlay, Spectral and Kreon fonts, and the character selection panel texture. The original five vanilla Host buttons are no longer used for Versus. Wrapped settings and mode descriptions scroll inside the setup screen. The compact lobby panel leaves the character and ready controls in place, and the handoff tracks the actual lobby screen independently of its UI nodes.
+
+Steam starts selected. Transport stays selected while changing modes or backing out and reopening the retained setup screen. Duel HP and local Progressive Duel preparation use the existing rules. The host's preparation preset only affects their own starting build. Windows direct IP joins through the game's Join screen and ENet initializer. The Android procedure continues to use the same launcher's built-in LAN patch and native join path.
+
+| Check | Result |
+| --- | --- |
+| Build and package | Passed against the exact v0.114.0 target. The ZIP contains the compiled DLL, manifest, install guide, and test checklist. The packaged DLL matches the build. |
+| Startup and mode options | Passed on game .NET 9.0.7. Verified 34 required hooks, duplicate initialization and rollback, all five route definitions, Steam default, LAN retention across mode selection, and applicable HP/preparation settings. |
+| Existing regressions | DuelRules, RaceLink, and QuickDuel passed. The network tests use simulated endpoints. |
+| Native LAN handshake | Passed with distinct peer IDs and matching metadata. The native handshake rejected wrong versions, model hashes and missing gameplay mods. |
+| NativeEffects | Compiled. Runtime execution is still pending under the documented isolation requirements. |
+| Actual game launch | The isolated game reached platform initialization but stopped before the title screen because Steamworks could not determine the Steam client install directory. Screenshots, in-game navigation, the actual lobby listener and its shutdown, port-conflict UI, and two-device joining remain unverified. |
+
+Changed files are `Integration/VersusMenu.cs`, `VersusScreen.cs`, `VersusUi.cs`, `VersusLobbyOptions.cs`, `VersusLanHost.cs`, `RaceController.cs`, and `ProgressiveDuel.cs`, plus `Tests/Startup.cs`, `Package.ps1`, `SpireVersus.json`, and the install and testing guides under `SpireVersus/`.
+
+Local artifact is `SpireVersus/artifacts/SpireVersus-0.4.3-ui-lan-experimental.zip`. SHA-256 is `5A7FC8051815E4AB3CDE0E7A7335846491CC70269678CACCB3D03AE8F0C404F1`. The [install guide](SpireVersus/INSTALL.md) and [test checklist](SpireVersus/TESTING_CHECKLIST.md) describe how to confirm UDP 33771 while the lobby is open and how to test joining on both devices.
+
 ## 0.4.2 experimental — Optional Windows LAN host
 
 This build extends the verified 0.4.1 startup commit `d75069b452e800e125f789e69b7613fd0be2e5e2`. The Windows Versus mode selector offers an unchecked LAN option. When enabled, it starts the game's `NetHostGameService` on UDP 33771 with native `PeerVersionInfo.LocalDefault()`, then initializes the same Standard or Blitz character lobby the mode normally uses. The existing five modes and Versus protocol are unchanged. The LAN option does not patch Steam, the platform strategy, or vanilla Host/Join.
