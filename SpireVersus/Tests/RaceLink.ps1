@@ -51,3 +51,24 @@ try {
 if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Handshake handlers leaked' }
 'Passed negotiated start, original winner retention and explicit host result delivery.'
 
+$a.Packets.Clear()
+$b.Packets.Clear()
+$offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,89,$false,$true,1,$true)
+$join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
+try {
+    $offer.Invite()
+    $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[0].Message,11)
+    $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[0].Message,22)
+    $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[1].Message,11)
+    $invalid = $b.Packets[1].Message.PSObject.Copy()
+    $invalid.NativeDuel = $false
+    $a.Handlers.RaceLobbyMessage.Invoke($invalid,22)
+    if ($offer.Ready) { throw 'Native host accepted a different duel engine' }
+    $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[1].Message,22)
+    $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[2].Message,11)
+    if (!$offer.Ready -or !$join.Ready -or !$join.NativeDuel -or !$join.Progressive -or
+        $join.Checkpoints -or $join.HpMultiplier -ne 1) { throw 'Native duel agreement failed' }
+} finally { $offer.Dispose(); $join.Dispose() }
+if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Native duel handlers leaked' }
+'Passed native duel agreement, engine mismatch rejection, unscaled HP and cleanup.'
+

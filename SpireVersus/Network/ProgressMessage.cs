@@ -7,7 +7,7 @@ namespace SpireVersus.Network
     // The service supplies sender identity. No hands, seeds, draw piles or PvE actions travel here.
     public struct ProgressMessage : INetMessage
     {
-        public const byte CurrentProtocol = 4;
+        public const byte CurrentProtocol = 5;
         public byte Protocol;
         public ulong Session;
         public uint Revision;

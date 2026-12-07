@@ -57,6 +57,7 @@ namespace SpireVersus.Integration
                     var patches = new StartupHooks(new Harmony("SpireVersus.Race"));
                     VersusMenu.RegisterHooks(patches);
                     NativeDuelEffects.RegisterHooks(patches);
+                    NativeDuel.RegisterHooks(patches);
                     foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
                     {
                         Register(screen, "AfterInitialized", nameof(ShowOption), false);
@@ -130,7 +131,10 @@ namespace SpireVersus.Integration
             var mode = hostOptions?.Mode ?? VersusMode.FromLobby(lobby.GameMode, agreement.Checkpoints, agreement.Progressive);
             var hp = hostOptions?.HpMultiplier ?? agreement.HpMultiplier;
             bool lan = lobby.NetService.Platform == PlatformType.None;
-            lobbyLabel = VersusUi.Text(mode.LobbySummary(lan, hp, lobbyAddress), 22);
+            string caption = mode.LobbySummary(lan, hp, lobbyAddress);
+            if (hostOptions?.NativeDuel == true || agreement?.NativeDuel == true)
+                caption = "Native duel · One fight · Vanilla HP\n" + (lan ? "LAN " + lobbyAddress : "Steam");
+            lobbyLabel = VersusUi.Text(caption, 22);
             lobbyLabel.Name = "SpireVersusMatchSummary";
             lobbyLabel.HorizontalAlignment = HorizontalAlignment.Center;
             lobbyLabel.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, .85f));
@@ -154,11 +158,11 @@ namespace SpireVersus.Integration
             if (service.Type == NetGameType.Host)
                 do { session = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)); } while (session == 0);
             agreement = new RaceAgreement(service, opponent, session, hostOptions?.Mode.Checkpoints == true,
-                hostOptions?.Mode.Progressive == true, hostOptions?.HpMultiplier ?? 1);
+                hostOptions?.Mode.Progressive == true, hostOptions?.HpMultiplier ?? 1, hostOptions?.NativeDuel == true);
             agreement.Agreed += () =>
             {
                 RefreshLobby();
-                if (agreement.Progressive)
+                if (agreement.Progressive && !agreement.NativeDuel)
                     progressive = new ProgressiveDuel(lobbyScreen, lobbyLabel, lobby, opponent, agreement.Session,
                         agreement.HpMultiplier, hostOptions?.Preparation ?? DuelPreparation.ChooseInLobby);
             };
@@ -191,17 +195,26 @@ namespace SpireVersus.Integration
         private static bool CanEmbark(Control __instance)
         {
             if (lobby == null || lobbyScreen != __instance || ScreenLobby(__instance) != lobby) return true;
-            if (hostOptions != null) return !hostOptions.Mode.Progressive && agreement?.Ready == true;
+            if (hostOptions != null) return (!hostOptions.Mode.Progressive || hostOptions.NativeDuel) && agreement?.Ready == true;
             return progressive == null && (agreement == null || agreement.Ready || agreement.Session == 0);
         }
 
         private static bool Launch(NGame __instance, List<Player> players, StartRunLobby lobby,
             IReadOnlyList<ActModel> acts, IReadOnlyList<ModifierModel> modifiers, string seed,
-            int ascensionLevel, ref Task<RunState> __result)
+            int ascensionLevel, ref bool shouldSave, ref Task<RunState> __result)
         {
             if (RaceController.lobby != lobby || agreement == null || (agreement.Session==0 && lobby.NetService.Type==NetGameType.Client)) return true;
             if (!agreement.Ready || players.Count != 2 || !players.Any(p => p.NetId == opponent))
                 throw new InvalidOperationException("Race lobby changed before launch.");
+            if (agreement.NativeDuel)
+            {
+                shouldSave = false;
+                NativeDuel.Arm(service, opponent, agreement.Session);
+                // The native multiplayer RunManager owns the service and pumps it from here.
+                Reset();
+                return true;
+            }
+            tree = __instance.GetTree();
             launching = true;
             __result = Start(__instance, players.Single(p => p.NetId == service.NetId),
                 acts, modifiers, seed, lobby.GameMode, ascensionLevel);
@@ -225,10 +238,8 @@ namespace SpireVersus.Integration
             if (lobbyScreen != __instance) return;
             if (!launching || disconnectSession || run == null) { Reset(); return; }
             // The screen has released its lobby. Only now may we tick the borrowed service.
-            tree = __instance.GetTree();
             tree.ProcessFrame += Update;
             pumping = true;
-            service.SetBufferMessages(false);
             overlay = new CanvasLayer { Layer = 8 };
             progress = VersusUi.Text("", 21);
             tree.Root.AddChild(overlay);
@@ -250,6 +261,7 @@ namespace SpireVersus.Integration
             }
             service.Disconnected += OnDisconnect;
             if (service is INetHostGameService host) host.ClientDisconnected += OnPeerLeft;
+            service.SetBufferMessages(false);
             RefreshStatus();
             RemoveLobbyLabel();
             lobbyScreen = null;
@@ -348,7 +360,11 @@ namespace SpireVersus.Integration
                 isVictory ? RunStatus.Finished : RunStatus.Defeated);
         }
 
-        private static void RunClosed() { if (run != null) Reset(); }
+        private static void RunClosed()
+        {
+            NativeDuel.Close();
+            if (run != null) Reset();
+        }
 
         private static void Reset()
         {

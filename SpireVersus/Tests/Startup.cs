@@ -3,6 +3,9 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.GameActions;
 using System.Runtime.InteropServices;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.CardSelection;
@@ -16,6 +19,10 @@ using MegaCrit.Sts2.Core.Nodes.Screens.Blitz;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using SpireVersus.Integration;
 
 internal static class StartupTest
@@ -39,6 +46,27 @@ internal static class StartupTest
         yield return new(typeof(RunManager), "CleanUp", "RaceController", "RunClosed", false);
         yield return new(typeof(RunManager), "EnterNextAct", "RaceController", "EnterNextAct", true);
         yield return new(typeof(RunManager), "OnEnded", "RaceController", "Ended", true);
+
+        foreach (var (type, target, patch, prefix) in new (Type, string, string, bool)[]
+        {
+            (typeof(RunManager), "SetUpNewMultiplayer", "BindRun", true),
+            (typeof(RunManager), "CreateRoom", "CreateArena", true),
+            (typeof(RunManager), "RemotePlayerDisconnected", "PeerLeft", false),
+            (typeof(NCombatRoom), "PositionPlayersAndPets", "Position", false),
+            (typeof(CombatState), "GetOpponentsOf", "Opponents", true),
+            (typeof(CombatState), "GetTeammatesOf", "Teammates", true),
+            (typeof(CombatState), "get_HittableEnemies", "Hittable", true),
+            (typeof(CardModel), "IsValidTarget", "CardTarget", true),
+            (typeof(PotionModel), "IsValidTarget", "PotionTarget", true),
+            (typeof(NTargetManager), "AllowedToTargetCreature", "PointerTarget", true),
+            (typeof(CombatManager), "StartTurn", "SelectActor", true),
+            (typeof(PlayerCombatState), "IncrementTurnNumber", "AdvanceActor", true),
+            (typeof(ActionQueueSynchronizer), "RequestEnqueue", "LocalAction", true),
+            (typeof(ActionQueueSynchronizer), "EnqueueAction", "HostAction", true),
+            (typeof(CombatManager), "IsCombatEnding", "KeepArenaOpen", true),
+            (typeof(CombatManager), "CheckWinCondition", "CheckOutcome", true)
+        })
+            yield return new(type, target, "NativeDuel", patch, prefix);
 
         foreach (var (type, target, patch) in new (Type, string, string)[]
         {
@@ -180,6 +208,73 @@ internal static class StartupTest
         Console.WriteLine("Passed all five mode routes and captions, six independent artwork slots, Steam default and retained LAN settings.");
     }
 
+    // Inert identity fixtures only. Never start a game, execute effects or initialize ModelDb here.
+    private static void VerifyArenaRouting()
+    {
+        var type = typeof(RaceController).Assembly.GetType("SpireVersus.Integration.NativeDuel", true);
+        static T Shell<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+        static void Set(object instance, string field, object value) =>
+            AccessTools.Field(instance.GetType(), field).SetValue(instance, value);
+        var arena = RuntimeHelpers.GetUninitializedObject(type);
+        var state = Shell<CombatState>();
+        var run = Shell<RunState>();
+        var players = new List<Player> { Shell<Player>(), Shell<Player>() };
+        var bodies = new List<Creature>();
+        for (int i = 0; i < 2; i++)
+        {
+            var body = Shell<Creature>();
+            Set(players[i], "<NetId>k__BackingField", (ulong)(11 + i));
+            Set(players[i], "<Creature>k__BackingField", body);
+            Set(body, "<Player>k__BackingField", players[i]);
+            Set(body, "<CombatState>k__BackingField", state);
+            bodies.Add(body);
+        }
+        Set(run, "_players", players);
+        Set(state, "_allies", bodies);
+        Set(state, "_enemies", new List<Creature>());
+        Set(state, "<CurrentSide>k__BackingField", CombatSide.Player);
+        Set(arena, "run", run);
+        Set(arena, "combat", state);
+        var active = AccessTools.Field(type, "current");
+        var choose = AccessTools.Method(type, "ChooseActor");
+        var hostAction = AccessTools.Method(type, "HostAction");
+        bool Accept(int seat, ulong sender)
+        {
+            var action = Shell<EndPlayerTurnAction>();
+            Set(action, "_player", players[seat]);
+            return (bool)hostAction.Invoke(null, new object[] { action, sender });
+        }
+        active.SetValue(null, arena);
+        try
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (state.GetOpponentsOf(bodies[i]).Single() != bodies[1-i] ||
+                    state.GetTeammatesOf(bodies[i]).Single() != bodies[i])
+                    throw new InvalidOperationException("Incorrect native arena allegiance.");
+            }
+            foreach (int starter in new[] { 0, 1 })
+            {
+                Set(arena, "nextSeat", starter);
+                for (int step = 0; step < 4; step++)
+                {
+                    int seat = step == 2 ? 1-starter : starter;
+                    var participants = new List<Player>();
+                    if (step == 1) participants.Add(players[starter]);
+                    choose.Invoke(arena, new object[] { participants });
+                    if (participants.Single() != players[seat] || !Accept(seat, players[seat].NetId) ||
+                        Accept(1-seat, players[1-seat].NetId) || Accept(seat, players[1-seat].NetId))
+                        throw new InvalidOperationException("Incorrect native actor or sender guard.");
+                }
+            }
+            Set(arena, "ended", true);
+            if (Accept(1, 12)) throw new InvalidOperationException("Accepted an action after duel completion.");
+        }
+        finally { active.SetValue(null, null); }
+        if (!Accept(1, 12)) throw new InvalidOperationException("Native guard leaked outside the duel.");
+        Console.WriteLine("Passed native allegiance, both starters, alternating and bonus turns, sender and completion guards with inert fixtures.");
+    }
+
     public static int Main()
     {
         try
@@ -193,6 +288,7 @@ internal static class StartupTest
             VerifyHooks(expected);
             VerifyRollback();
             VerifyModeOptions();
+            VerifyArenaRouting();
             Console.WriteLine($"Passed startup on {RuntimeInformation.FrameworkDescription} with {expected.Length} required hooks, no duplicate registrations and owner-scoped rollback.");
             LanHandshake.Verify();
             return 0;

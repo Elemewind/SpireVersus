@@ -1,5 +1,15 @@
 # Spire Versus progress
 
+## 0.5.0 experimental — Native two-player combat proof
+
+Branch `codex/spire-versus-native-duel` starts at 0.4.4 documentation HEAD `3078711`, implementation `ce22d1d`. Target STS2 v0.114.0 public-beta (`a7b9a9c0`). Both peers require 0.5.0, which uses agreement protocol 5.
+
+Choose **Progressive Duel → Host native duel**. The separate proof uses the real two-player lobby, native multiplayer run and first room transition with run saving disabled. `Integration/NativeDuel.cs` retains the encounter for assets and history, clears its monster slots and keeps both characters in the native player roster. It scopes opponent queries, model and pointer validation, positioning, single-player turn participation, input ownership and completion to the duel. Vanilla action queues, card execution, piles, costs, damage, Block, animation and checksums remain in control. The negotiated session chooses the starter. This is one fight with vanilla starter builds and immediate damage. Drafting, HP scaling, lives, checkpoint transitions and delayed settlement are outside the proof. **Create Lobby** still enters the previous modes.
+
+The independent-run path now captures the scene tree from NGame before embark and installs handlers before releasing buffered messages. This addresses the observed Standard and Blitz disposed-screen stack trace. The full competitive race lifecycle remains future work.
+
+Automated verification covered compilation, DuelRules, RaceLink with native lobby negotiation and mismatch rejection, legacy QuickDuel, and startup on the game's .NET 9.0.7 with 51 required hooks, rollback, idempotence and simulated LAN handshake. Inert fixtures checked both starters, alternating and bonus turns, allegiance and action guards. NativeEffects was compiled only under the existing isolation rules. No live fight has been verified. Follow [the gameplay checklist](SpireVersus/TESTING_CHECKLIST.md) on Windows and Android, especially for room entry, native input, turn flow, lethal resolution and clean re-entry. Broader character and effect compatibility remains unverified.
+
 ## 0.4.4 experimental — Illustrated mode cards and match setup
 
 Continues the 0.4.3 UI implementation at `204bc7cc8dff6f74a844a5b906af64319d5476a7` on `codex/spire-versus-native-ui`, targeting STS2 v0.114.0 public-beta (`a7b9a9c0`). The implementation commit is `ce22d1dcff1f1823c241b4b3e0f5430a83f5e20f`.

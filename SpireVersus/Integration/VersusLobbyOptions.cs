@@ -43,7 +43,7 @@ namespace SpireVersus.Integration
     }
 
     internal sealed record VersusHostOptions(VersusMode Mode, VersusTransport Transport, byte HpMultiplier,
-        DuelPreparation Preparation);
+        DuelPreparation Preparation, bool NativeDuel = false);
 
     internal sealed class VersusLobbyOptions
     {

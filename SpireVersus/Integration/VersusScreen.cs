@@ -11,7 +11,7 @@ namespace SpireVersus.Integration
         private readonly NSubmenuStack stack;
         private readonly VersusLobbyOptions options;
         private NBackButton back;
-        private NPopupYesNoButton steam, lan, health, preparation, create;
+        private NPopupYesNoButton steam, lan, health, preparation, create, nativeDuel;
         private Label title, description, connection, feedback;
         private NSubmenuPortrait portrait;
         private Control modeSettings, preparationGroup, loading;
@@ -111,6 +111,8 @@ namespace SpireVersus.Integration
             details.AddChild(footer);
             feedback = VersusUi.Text("", 22);
             footer.AddChild(feedback);
+            nativeDuel = VersusUi.Action(footer, "Host native duel", () => _ = Create(true));
+            nativeDuel.TooltipText = "One fight with vanilla starting decks and HP. Skip preparation and use immediate damage.";
             create = VersusUi.Action(footer, "Create Lobby", () => _ = Create());
 
             loading = GD.Load<PackedScene>("res://scenes/screens/main_menu/loading_overlay.tscn").Instantiate<Control>();
@@ -126,6 +128,7 @@ namespace SpireVersus.Integration
             VersusArtwork.Apply(portrait, options.Mode.Art);
             modeSettings.Visible = options.Mode.HasDuel;
             preparationGroup.Visible = options.Mode.Progressive;
+            nativeDuel.Visible = options.Mode.Progressive;
             RefreshSettings();
         }
 
@@ -147,14 +150,19 @@ namespace SpireVersus.Integration
                 : "Host an online lobby using Steam multiplayer.";
         }
 
-        private async Task Create()
+        private async Task Create(bool native = false)
         {
             if (busy) return;
             busy = true;
             feedback.Text = "Creating lobby…";
-            foreach (var button in new[] { create, steam, lan, health, preparation }) button.SetEnabled(false);
+            foreach (var button in new[] { create, nativeDuel, steam, lan, health, preparation }) button.SetEnabled(false);
             back.SetEnabled(false);
-            try { await VersusMenu.CreateLobby(options.ForHost(), loading, stack); }
+            try
+            {
+                var host = options.ForHost();
+                if (native) host = host with { NativeDuel = true, HpMultiplier = 1 };
+                await VersusMenu.CreateLobby(host, loading, stack);
+            }
             catch (Exception error)
             {
                 GD.PushError($"[Spire Versus] {error}");
@@ -166,7 +174,7 @@ namespace SpireVersus.Integration
                 {
                     busy = false;
                     feedback.Text = "";
-                    foreach (var button in new[] { create, steam, lan, health, preparation }) button.SetEnabled(true);
+                    foreach (var button in new[] { create, nativeDuel, steam, lan, health, preparation }) button.SetEnabled(true);
                     if (Visible) VersusUi.RevealBack(back);
                 }
             }
