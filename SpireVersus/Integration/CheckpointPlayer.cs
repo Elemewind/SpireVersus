@@ -25,12 +25,25 @@ namespace SpireVersus.Integration
 
         public Player Restore(ulong peerId)
         {
+            var restored = RestoreForRun(peerId);
+            // Legacy standalone fixtures have no parent RunState to assign owners.
+            foreach (var card in restored.Deck.Cards) card.Owner = restored;
+            return restored;
+        }
+
+        internal Player RestoreForRun(ulong peerId)
+        {
             var record = JsonSerializer.Deserialize<SerializablePlayer>(saved, JsonSerializationUtility.Options);
             record.NetId = peerId;
             record.CurrentHp = record.MaxHp;
             var restored = Player.FromSerializable(record);
-            // Vanilla normally binds deck owners when it constructs the parent RunState.
-            foreach (var card in restored.Deck.Cards) card.Owner = restored;
+            var cards = restored.Deck.Cards;
+            if (cards.Count != record.Deck.Count)
+                throw new InvalidOperationException("Native restore changed the checkpoint deck size.");
+            for (int i = 0; i < cards.Count; i++)
+                if (!cards[i].Id.Equals(record.Deck[i].Id) ||
+                    cards[i].CurrentUpgradeLevel != record.Deck[i].CurrentUpgradeLevel)
+                    throw new InvalidOperationException($"Native restore changed checkpoint card {i} ({record.Deck[i].Id}).");
             return restored;
         }
     }

@@ -111,7 +111,7 @@ namespace SpireVersus.Integration
             details.AddChild(footer);
             feedback = VersusUi.Text("", 22);
             footer.AddChild(feedback);
-            nativeDuel = VersusUi.Action(footer, "Host native duel", () => _ = Create(true));
+            nativeDuel = VersusUi.Action(footer, "Starter fight", () => _ = Create(true));
             nativeDuel.TooltipText = "One fight with vanilla starting decks and HP. Skip preparation and use immediate damage.";
             create = VersusUi.Action(footer, "Create Lobby", () => _ = Create());
 
@@ -141,7 +141,7 @@ namespace SpireVersus.Integration
         private void RefreshSettings()
         {
             health.SetText($"Duel HP ×{options.HpMultiplier}");
-            preparation.SetText(options.Preparation == DuelPreparation.ChooseInLobby ? "Choose in lobby" : options.Preparation.ToString());
+            preparation.SetText(options.Preparation == DuelPreparation.ChooseInLobby ? "Choose after ready" : options.Preparation.ToString());
             bool direct = options.Transport == VersusTransport.Lan;
             steam.SetText(direct ? "Steam" : "Steam ✓");
             lan.SetText(direct ? "LAN / Direct IP ✓" : "LAN / Direct IP");

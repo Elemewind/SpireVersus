@@ -45,6 +45,7 @@ internal static class StartupTest
         yield return new(typeof(NGame), "StartNewMultiplayerRun", "RaceController", "Launch", true);
         yield return new(typeof(RunManager), "CleanUp", "RaceController", "RunClosed", false);
         yield return new(typeof(RunManager), "EnterNextAct", "RaceController", "EnterNextAct", true);
+        yield return new(typeof(RunManager), "SetStartedWithNeowFlag", "RaceController", "PreparationMap", false);
         yield return new(typeof(RunManager), "OnEnded", "RaceController", "Ended", true);
 
         foreach (var (type, target, patch, prefix) in new (Type, string, string, bool)[]

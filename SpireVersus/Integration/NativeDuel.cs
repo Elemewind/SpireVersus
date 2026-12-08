@@ -35,6 +35,7 @@ namespace SpireVersus.Integration
         private CombatState combat;
         private Player actor;
         private bool ended;
+        private Action<ulong> completed;
 
         // Internal in 0.114.0. Resolve these at startup so an incompatible build fails before embark.
         private static readonly Type Turn = typeof(CombatManager).Assembly.GetType(
@@ -90,6 +91,14 @@ namespace SpireVersus.Integration
         }
 
         internal static void Close() => current = null;
+
+        internal static void BeginRound(INetGameService service, ulong opponent, int starter,
+            RunState run, Action<ulong> completed)
+        {
+            Arm(service, opponent, (ulong)starter);
+            current.run = run;
+            current.completed = completed;
+        }
 
         private static void BindRun(RunState state, StartRunLobby lobby)
         {
@@ -243,7 +252,16 @@ namespace SpireVersus.Integration
             var duel = current;
             var alive = duel.run.Players.Where(p => p.Creature.IsAlive).ToArray();
             if (!duel.ended && alive.Length == 2) return true;
-            if (!duel.ended)
+            if (!duel.ended && duel.completed != null)
+            {
+                duel.ended = true;
+                ulong winner = alive.Length == 1 ? alive[0].NetId : 0;
+                Callable.From(() =>
+                {
+                    if (current == duel) duel.completed(winner);
+                }).CallDeferred();
+            }
+            else if (!duel.ended)
                 duel.Finish(alive.Length == 0 ? "Draw" : alive[0].NetId == duel.service.NetId ? "Victory" : "Defeat");
             __result = Task.FromResult(true);
             return false;
@@ -251,7 +269,7 @@ namespace SpireVersus.Integration
 
         private static void PeerLeft(ulong __0)
         {
-            if (current?.opponent == __0) current.Finish("Opponent disconnected");
+            if (current?.opponent == __0 && current.completed == null) current.Finish("Opponent disconnected");
         }
 
         private void Finish(string result)

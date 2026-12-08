@@ -1,5 +1,15 @@
 # Spire Versus progress
 
+## 0.5.1 experimental — Native PvP with acquired and constructed decks
+
+Based on `4b58c76` on `codex/spire-versus-native-duel`, targeting STS2 v0.114.0 / a7b9a9c0. Install the same protocol 6 build on both peers. Use **Progressive Duel → Constructed → Create Lobby** for the vanilla catalog. **Starter fight** retains the separate one-fight diagnostic.
+
+The normal PvP paths now use `NativeSeries`, `ArenaRun` and `NativeDuel`. Both peers exchange serialized character builds, check the host-first build hashes before room entry and agree on the winner before advancing lives. The temporary native multiplayer run uses copies with fresh duel HP. The independent run stays in memory. `ArenaService` scopes native message registrations to a round. The legacy QuickDuel simulator remains for regression fixtures. The two race modes retain independent progression.
+
+Constructed enumerates vanilla pools except Deprecated, without a per-card compatibility list. Drafts, random picks and new-card rewards use native character and colorless reward generation. Existing eight-card preparation, final targeted pick, starting relic options, three lives and upgrades remain. Cards that depend on monsters, co-op allies or specific resources may behave differently in a two-player arena. No card-by-card guarantee.
+
+Build and default regression runner passed. DuelRules, RaceLink (including build, digest and result packets plus two rounds of host/client handler cleanup), legacy QuickDuel, startup with 52 hooks on .NET 9.0.7 and simulated LAN negotiation passed. The headless packet fixture preallocates a buffer because native buffer growth logs through the absent Godot engine. NativeEffects was compiled only under the existing isolation rules. Live card selection, room entry, multiplayer combat, rewards, repeated room transitions and PvE restoration still need [device testing](SpireVersus/TESTING_CHECKLIST.md).
+
 ## 0.5.0 experimental — Native two-player combat proof
 
 Branch `codex/spire-versus-native-duel` starts at 0.4.4 documentation HEAD `3078711`, implementation `ce22d1d`. Target STS2 v0.114.0 public-beta (`a7b9a9c0`). Both peers require 0.5.0, which uses agreement protocol 5.

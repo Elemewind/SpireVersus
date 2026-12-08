@@ -1,16 +1,18 @@
-# Install Spire Versus 0.5.0 native duel experimental
+# Install Spire Versus 0.5.1 native duel experimental
 
 Use Slay the Spire 2 **v0.114.0 (a7b9a9c0)** and the same Spire Versus ZIP on both devices. This LAN path uses the built-in join screen from [ModinMobileSTS/Sts2MobileLauncher](https://github.com/ModinMobileSTS/Sts2MobileLauncher).
 
-## Play the native combat proof
+## Play with the full card catalog
 
-On Windows choose **Multiplayer → Spire Versus → Progressive Duel → LAN / Direct IP → Host native duel**. For Steam use the same button with Steam selected. The guest joins normally. Check for **Native duel · One fight · Vanilla HP** on both screens, choose characters and ready up. This test uses the characters' starting decks and relics, ordinary HP, immediate damage and a single fight. The HP multiplier and preparation controls apply only to **Create Lobby**, which runs the earlier Progressive Duel simulator.
+Choose **Progressive Duel → Constructed → Create Lobby**. After both players ready up, the guest can choose Constructed too. Choose eight cards and a starting relic. Constructed lists active vanilla card pools, including special cards. Drafted, Randomized and between-round offers use the game's character and colorless reward pools. If you still need a direct enemy target on the last pick, the selection narrows to those cards. Some special cards require specific characters, resources or combat conditions.
+
+Standard PvP and Blitz PvP use your acquired deck at act checkpoints. The character's PvE build stays separate from combat copies. All three modes use the game's combat engine. **Starter fight** is a separate single-fight test using starter decks and normal HP. Both peers need protocol 6.
 
 ## Windows host
 
 1. Close the game. Back up any previous Spire Versus DLL and manifest and remove them from the game's `mods` directory.
 2. Extract `SpireVersus.dll` and `SpireVersus.json` together into `mods`. Launch the game normally.
-3. Open **Multiplayer → Spire Versus → Progressive Duel**. Choose **LAN / Direct IP** for Android or local Windows guests. Select **Host native duel**. Steam is the default on a fresh launch.
+3. Open **Multiplayer → Spire Versus → Progressive Duel**. Choose **LAN / Direct IP** for Android or local Windows guests. Choose **Constructed** and select **Create Lobby**. Steam is the default on a fresh launch.
 4. Keep the lobby open. Send the guest the address shown in the Versus match caption. If the laptop has several adapters, use the one on the same network as the phone. Windows Firewall may need to allow inbound UDP **33771** for the game on the private network.
 5. If nobody can join, run `Get-NetUDPEndpoint -LocalPort 33771` while the character lobby is open. Look for `[Spire Versus] LAN listener active` or the bind error in the game log. A failed bind stays on the mode screen and shows a native error dialog.
 
@@ -21,7 +23,7 @@ A Windows guest installs the same build and opens **Multiplayer → Join**. For 
 1. In the launcher, select the **v0.114.0 public-beta** game payload and its full **v0.114.0** compatibility target. Keep the launcher's built-in local LAN multiplayer patch enabled in **Extra Settings → System**.
 2. With the game closed, use the launcher's **Mods → Import Mod** and select the same ZIP. Enable Spire Versus in the launch profile that uses the v0.114.0 payload, and keep only one version installed. Neither device needs a separate LAN mod.
 3. Connect the phone to the laptop's local network. In the game, choose **Multiplayer → Join** to open **Join LAN Game**. Enter the laptop's IPv4 address and port **33771**, then join. The host's mode and settings arrive automatically.
-4. Wait for the native duel caption, then choose characters and embark on both devices. If deck preparation appears, return and use **Host native duel** on the host.
+4. Confirm both screens show Progressive Duel, choose characters and ready up. Choose **Constructed** after embark to browse the card catalog.
 
 If the game reports a version or mod mismatch, check both payloads and enabled mods. For the first test, keep matching gameplay mods and leave the launcher's extra LAN compatibility mod names empty. A timeout before character selection usually warrants checking the host address, UDP port, and whether the Wi-Fi network allows devices to reach each other.
 

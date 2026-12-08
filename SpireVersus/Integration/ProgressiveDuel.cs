@@ -3,140 +3,155 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.CardSelection;
+using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Factories;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
-using MegaCrit.Sts2.Core.Models.Cards;
-using MegaCrit.Sts2.Core.Models.Characters;
+using MegaCrit.Sts2.Core.Models.CardPools;
 using MegaCrit.Sts2.Core.Models.Relics;
-using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Runs;
-using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 
 namespace SpireVersus.Integration
 {
-    // Deck choices are private until submitted to the host at a round boundary.
+    // The local, persistent build lives on the preparation run. Every duel takes a fresh copy.
     internal sealed class ProgressiveDuel : IDisposable
     {
         private readonly Player player;
-        private readonly CheckpointSession session;
-        private readonly Control root;
-        private readonly Label prompt;
-        private readonly Random rng = new Random();
-        private readonly List<NPopupYesNoButton> buttons = new();
-        private readonly List<CardModel> pool = new();
-        private bool closed, drafted;
+        private readonly Control surface;
+        private readonly Action<string> status;
+        private readonly Random random = new();
+        private HBoxContainer buttons;
+        private TaskCompletionSource<int> pending;
+        private bool closed;
 
-        public ProgressiveDuel(Control screen, Label template, StartRunLobby lobby, ulong peer, ulong id, byte hpMultiplier = 1,
-            DuelPreparation preparation = DuelPreparation.ChooseInLobby)
+        internal ProgressiveDuel(Player player, Control surface, Action<string> status)
         {
-            string seed = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            player = lobby.GeneratePlayers(seed).Single(p => p.NetId == lobby.NetService.NetId);
-            // Own the build independently from any solo run or save slot.
-            RunState.CreateForNewRun(new[]{player}, Array.Empty<ActModel>(), Array.Empty<ModifierModel>(),
-                GameMode.Standard,false,0,seed);
-            foreach (var c in player.Deck.Cards.ToArray()) player.Deck.RemoveInternal(c,true);
-            foreach (var r in player.Relics.ToArray()) player.RemoveRelicInternal(r,true);
-            pool.Add(ModelDb.Card<StrikeIronclad>()); pool.Add(ModelDb.Card<DefendIronclad>());
-            pool.Add(ModelDb.Card<TwinStrike>());
-            pool.Add(ModelDb.Card<PoisonedStab>());
-            if (player.Character is Regent) { pool.Add(ModelDb.Card<Venerate>()); pool.Add(ModelDb.Card<CloakOfStars>()); }
-            root = new ColorRect { Color = new Color(0.08f,0.07f,0.06f,0.98f) };
-            screen.AddChild(root);
-            root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-            prompt = (Label)template.Duplicate(0);
-            root.AddChild(prompt);
-            prompt.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterTop);
-            prompt.OffsetLeft=-470; prompt.OffsetRight=470; prompt.OffsetTop=100; prompt.OffsetBottom=200;
-            prompt.HorizontalAlignment=HorizontalAlignment.Center;
-            session = new CheckpointSession(lobby.NetService,peer,id,root,prompt,true) { HpMultiplier=hpMultiplier };
-            if (preparation == DuelPreparation.ChooseInLobby)
-                Choices("Prepare your deck", new[] { "Drafted", "Constructed", "Randomized" }, Prepare);
-            else
-                Prepare((int)preparation - 1);
+            this.player = player;
+            this.surface = surface;
+            this.status = status;
         }
 
-        private void Prepare(int index)
+        private async Task<int> Choose(string title, params string[] options)
         {
-            drafted = index == 0;
-            if (index < 2) PickCard();
-            else
+            status(title);
+            buttons = new HBoxContainer();
+            buttons.AddThemeConstantOverride("separation", 20);
+            surface.AddChild(buttons);
+            buttons.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.Center);
+            buttons.GrowHorizontal = Control.GrowDirection.Both;
+            var choice = pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            for (int i = 0; i < options.Length; i++)
             {
-                AddCard(pool[0]); AddCard(pool[1]);
-                while (player.Deck.Cards.Count < 8) AddCard(pool[rng.Next(pool.Count)]);
-                Equip(rng.Next(2)); Begin();
+                int index = i;
+                VersusUi.Action(buttons, options[i], () => choice.TrySetResult(index));
+            }
+            try { return await choice.Task; }
+            finally
+            {
+                pending = null;
+                if (GodotObject.IsInstanceValid(buttons)) buttons.QueueFree();
+                buttons = null;
             }
         }
 
-        private void Choices(string title, string[] labels, Action<int> choose)
+        private static IEnumerable<CardPoolModel> Pools() => ModelDb.AllCharacterCardPools
+            .Append(ModelDb.CardPool<ColorlessCardPool>())
+            .Where(p => p.GetType().Assembly == typeof(CardModel).Assembly);
+
+        private static IEnumerable<CardModel> Catalog() => ModelDb.AllCardPools
+            .Where(p => p is not DeprecatedCardPool && p.GetType().Assembly == typeof(CardModel).Assembly)
+            .SelectMany(p => p.AllCards)
+            .Where(c => c.GetType().Assembly == typeof(CardModel).Assembly)
+            .DistinctBy(c => c.Id);
+
+        private async Task<CardModel> Grid(IReadOnlyList<CardModel> cards, bool upgrade)
         {
-            Clear();
-            prompt.Text = title;
-            for (int i=0;i<labels.Length;i++)
-            {
-                int slot=i;
-                var b=GD.Load<PackedScene>("res://scenes/ui/abandon_run_yes_button.tscn").Instantiate<NPopupYesNoButton>();
-                root.AddChild(b); b.DisconnectHotkeys(); b.SetText(labels[i]);
-                b.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.Center,Control.LayoutPresetMode.KeepSize);
-                b.Position+=new Vector2((i-(labels.Length-1)*0.5f)*195,0);
-                b.Released+=_=> { if (!closed && buttons.Contains(b)) choose(slot); };
-                buttons.Add(b);
-            }
+            var prompt = upgrade ? CardSelectorPrefs.UpgradeSelectionPrompt : new LocString("gameplay_ui", "CHOOSE_CARD_HEADER");
+            var screen = NSimpleCardSelectScreen.Create(cards, new CardSelectorPrefs(prompt, 1) { Cancelable = false });
+            NOverlayStack.Instance.Push(screen);
+            var selected = await screen.CardsSelected();
+            if (closed) throw new OperationCanceledException();
+            return selected.Single();
         }
 
-        private void Clear()
+        private async Task<CardModel> Offer(int count, bool attackOnly = false)
         {
-            foreach(var b in buttons){ b.SetEnabled(false); b.Hide(); b.QueueFree(); }
-            buttons.Clear();
+            var options = CardCreationOptions.ForNonCombatWithUniformOdds(Pools(),
+                c => !attackOnly || c.TargetType == TargetType.AnyEnemy);
+            var cards = CardFactory.CreateForReward(player, count, options).Select(r => r.Card).ToArray();
+            if (cards.Length == 0) throw new InvalidOperationException("Empty native card reward.");
+            if (count == 1) return cards.Single();
+            var selected = await NChooseACardSelectionScreen.ShowScreen(cards, false).CardsSelected();
+            if (closed) throw new OperationCanceledException();
+            return selected.Single();
         }
-        private void AddCard(CardModel canonical)
+
+        private void Add(CardModel card)
         {
-            var c=canonical.ToMutable();
-            c.Owner=player;
-            player.Deck.AddInternal(c,player.Deck.Cards.Count,true);
+            if (card.Owner == null) card.Owner = player;
+            player.Deck.AddInternal(card, player.Deck.Cards.Count, true);
         }
-        private void PickCard()
+
+        internal async Task Prepare(DuelPreparation mode)
         {
-            if (player.Deck.Cards.Count == 8)
+            if (mode == DuelPreparation.ChooseInLobby)
+                mode = (DuelPreparation)(1 + await Choose("Prepare your deck", "Drafted", "Constructed", "Randomized"));
+            if (closed) return;
+            var starters = player.Deck.Cards.ToList();
+            player.Deck.Clear(true);
+            foreach (var relic in player.Relics.ToArray()) player.RemoveRelicInternal(relic, true);
+            if (mode == DuelPreparation.Randomized)
             {
-                Choices("Choose a relic",new[]{"Vajra","Anchor"},i=>{Equip(i);Begin();});
+                foreach (var type in new[] { CardType.Attack, CardType.Skill })
+                {
+                    var basic = starters.FirstOrDefault(c => c.Type == type && c.Rarity == CardRarity.Basic);
+                    if (basic != null) Add(basic);
+                }
+            }
+            while (player.Deck.Cards.Count < 8)
+            {
+                int index = player.Deck.Cards.Count;
+                status($"Choose card {index + 1} of 8");
+                bool needAttack = index == 7 && !player.Deck.Cards.Any(c => c.TargetType == TargetType.AnyEnemy);
+                if (mode == DuelPreparation.Constructed)
+                {
+                    var choices = Catalog().Where(c => !needAttack || c.TargetType == TargetType.AnyEnemy)
+                        .OrderBy(c => c.Pool.Id.Entry, StringComparer.Ordinal).ThenBy(c => c.Title)
+                        .Select(c => c.ToMutable()).ToArray();
+                    foreach (var card in choices) card.Owner = player;
+                    var selected = await Grid(choices, false);
+                    Add(((RunState)player.RunState).CreateCard(selected.CanonicalInstance, player));
+                }
+                else Add(await Offer(mode == DuelPreparation.Drafted ? 2 : 1, needAttack));
+            }
+            int pick = mode == DuelPreparation.Randomized ? random.Next(2) : await Choose("Choose a relic", "Vajra", "Anchor");
+            if (closed) return;
+            RelicModel relicChoice = pick == 0 ? ModelDb.Relic<Vajra>() : ModelDb.Relic<Anchor>();
+            player.AddRelicInternal(relicChoice.ToMutable(), 0, true);
+        }
+
+        internal async Task Reward()
+        {
+            var upgrades = player.Deck.Cards.Where(c => c.IsUpgradable).ToArray();
+            if (upgrades.Length == 0 || await Choose("Round complete", "Add card", "Upgrade") == 0)
+            {
+                Add(await Offer(3));
                 return;
             }
-            var offers=drafted ? pool.OrderBy(_=>rng.Next()).Take(2).ToArray() : pool.ToArray();
-            if (player.Deck.Cards.Count==7 && !player.Deck.Cards.Any(c=>c.TargetType==MegaCrit.Sts2.Core.Entities.Cards.TargetType.AnyEnemy))
-                offers=pool.Where(c=>c.TargetType==MegaCrit.Sts2.Core.Entities.Cards.TargetType.AnyEnemy).ToArray();
-            Choices($"Choose card {player.Deck.Cards.Count+1} of 8",offers.Select(c=>c.Title).ToArray(),
-                i=>{AddCard(offers[i]);PickCard();});
+            var card = await Grid(upgrades, true);
+            card.UpgradeInternal(true);
+            card.FinalizeUpgradeInternal();
         }
-        private void Equip(int index)
+
+        public void Dispose()
         {
-            RelicModel r=index==0 ? ModelDb.Relic<Vajra>() : ModelDb.Relic<Anchor>();
-            player.AddRelicInternal(r.ToMutable(),0,true);
+            closed = true;
+            pending?.TrySetCanceled();
         }
-        private async void Begin()
-        {
-            Clear();
-            prompt.Text="Ready · Waiting for opponent";
-            try
-            {
-                bool survived=await session.Arrive(player,session.Stage,false);
-                if (closed) return;
-                if (!survived){prompt.Text=session.Status;return;}
-                var card=pool[rng.Next(pool.Count)];
-                var upgrade=player.Deck.Cards.FirstOrDefault(c=>c.CurrentUpgradeLevel<c.MaxUpgradeLevel);
-                var labels=new List<string>{"Add "+card.Title};
-                if(upgrade!=null) labels.Add("Upgrade "+upgrade.Title);
-                Choices("Round complete · Choose a reward",labels.ToArray(),i=>
-                {
-                    if(i==0) AddCard(card);
-                    else {upgrade.UpgradeInternal(true);upgrade.FinalizeUpgradeInternal();}
-                    Begin();
-                });
-            }
-            catch(Exception e) { if (!closed) {session.Stop("Duel interrupted");prompt.Text=session.Status; GD.PushError(e.Message);} }
-        }
-        public void Tick(double delta){session.Tick(delta);if(session.Stopped)prompt.Text=session.Status;}
-        public void Interrupt()=>session.Stop("Opponent disconnected");
-        public void Dispose(){closed=true;session.Dispose();if(GodotObject.IsInstanceValid(root))root.QueueFree();}
     }
 }
 

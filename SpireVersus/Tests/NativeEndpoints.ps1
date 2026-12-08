@@ -13,15 +13,20 @@ public class TestLobby : DispatchProxy {
     protected override object Invoke(MethodInfo method, object[] args) => Handler(method, args);
 }
 "@
-function Endpoint([ulong]$id, $role) {
+function Endpoint([ulong]$id, $role, [switch]$Arena) {
     $record = @{ Id = $id; Role = $role; Handlers = @{}; Packets = [Collections.ArrayList]::new() }
-    $proxy = [Reflection.DispatchProxy]::Create[MegaCrit.Sts2.Core.Multiplayer.Game.INetGameService, TestLobby]()
+    if (!$Arena) { $proxy = [Reflection.DispatchProxy]::Create[MegaCrit.Sts2.Core.Multiplayer.Game.INetGameService, TestLobby]() }
+    elseif ($role -eq 'Host') { $proxy = [Reflection.DispatchProxy]::Create[MegaCrit.Sts2.Core.Multiplayer.Game.INetHostGameService, TestLobby]() }
+    else { $proxy = [Reflection.DispatchProxy]::Create[MegaCrit.Sts2.Core.Multiplayer.Game.INetClientGameService, TestLobby]() }
+    $record.Subscriptions = 0
     $proxy.Handler = {
         param($method, $parameters)
         switch ($method.Name) {
             get_Type { return $record.Role }
             get_NetId { return $record.Id }
             get_IsConnected { return $true }
+            { $_.StartsWith('add_') } { $record.Subscriptions++ }
+            { $_.StartsWith('remove_') } { $record.Subscriptions-- }
             RegisterMessageHandler { $record.Handlers[$method.GetGenericArguments()[0].Name] = $parameters[0] }
             UnregisterMessageHandler {
                 if (!$parameters[0].Equals($record.Handlers[$method.GetGenericArguments()[0].Name])) { throw 'Wrong handler removed' }
