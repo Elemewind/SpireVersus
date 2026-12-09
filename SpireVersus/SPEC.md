@@ -60,6 +60,19 @@ Do not recreate Blitz from scratch. Preserve its original mechanics, progression
 ### Progressive Duel
 
 After character selection, prepare a drafted, constructed or randomized build. Fight, select rewards and upgrades, restore surviving players to full HP, then repeat until elimination. Drafted preparation offers cards and relics. Constructed preparation allows manual deckbuilding. Quick Duel is the internal regression foundation. These five 1v1 modes constitute the public release scope.
+
+### Progressive Duel card selection in 0.5.2
+
+Each player's selected character determines their card pool independently. Exclude other characters' cards and colorless cards from all four sources below.
+
+| Source | Selection rule |
+| --- | --- |
+| Drafted | Pick one of three cards from your character's pool on each of eight picks. |
+| Constructed | Browse only your character's pool and choose eight cards. |
+| Randomized | Keep the existing basic starter selections when available and fill the remaining slots from your character's pool. |
+| Between-round rewards | When adding a card, pick one of three from your character's pool. Keep the existing upgrade option. |
+
+A configurable colorless reward for the round winner is a future idea outside this update.
 ## 4. Core PvP combat
 
 All direct PvP modes must share one reusable combat engine.

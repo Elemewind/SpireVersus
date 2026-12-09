@@ -51,3 +51,71 @@ try {
 if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Handshake handlers leaked' }
 'Passed negotiated start, original winner retention and explicit host result delivery.'
 
+$a.Packets.Clear()
+$b.Packets.Clear()
+$offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,89,$false,$true,1,$true)
+$join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
+try {
+    $offer.Invite()
+    $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[0].Message,11)
+    $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[0].Message,22)
+    $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[1].Message,11)
+    $invalid = $b.Packets[1].Message.PSObject.Copy()
+    $invalid.NativeDuel = $false
+    $a.Handlers.RaceLobbyMessage.Invoke($invalid,22)
+    if ($offer.Ready) { throw 'Native host accepted a different duel engine' }
+    $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[1].Message,22)
+    $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[2].Message,11)
+    if (!$offer.Ready -or !$join.Ready -or !$join.NativeDuel -or !$join.Progressive -or
+        $join.Checkpoints -or $join.HpMultiplier -ne 1) { throw 'Native duel agreement failed' }
+} finally { $offer.Dispose(); $join.Dispose() }
+if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Native duel handlers leaked' }
+'Passed native duel agreement, engine mismatch rejection, unscaled HP and cleanup.'
+
+foreach ($step in 'Build','Armed','Result') {
+    $packet = [SpireVersus.Network.CheckpointReady]::new()
+    $packet.Session = 12345
+    $packet.Act = 2
+    $packet.Round = 4
+    $packet.Final = $true
+    $packet.Step = $step
+    if ($step -eq 'Result') { $packet.Winner = 22 }
+    else {
+        $size = if ($step -eq 'Build') { 8193 } else { 64 }
+        $packet.Roster = [byte[]]::new($size)
+        [Random]::new(42).NextBytes($packet.Roster)
+    }
+    $writer = [MegaCrit.Sts2.Core.Multiplayer.Serialization.PacketWriter]::new()
+    # Buffer growth logs through Godot.OS, which requires a live engine in this build.
+    $writer.GetType().GetProperty('Buffer').SetValue($writer, [byte[]]::new(16384))
+    $packet.Serialize($writer)
+    $reader = [MegaCrit.Sts2.Core.Multiplayer.Serialization.PacketReader]::new()
+    $reader.Reset($writer.Buffer)
+    $copy = [SpireVersus.Network.CheckpointReady]::new()
+    $copy.Deserialize($reader)
+    if ($copy.Session -ne 12345 -or $copy.Act -ne 2 -or $copy.Round -ne 4 -or
+        !$copy.Final -or $copy.Abort -or $copy.Step -ne $step -or $copy.Winner -ne $packet.Winner -or
+        [Convert]::ToBase64String($copy.Roster) -cne [Convert]::ToBase64String(($packet.Roster ?? [byte[]]::new(0)))) {
+        throw "Native round packet mismatch at $step"
+    }
+}
+'Passed native build, ordered roster digest and result packet round trips.'
+
+$borrow = [SpireVersus.Network.RaceLink].Assembly.GetType('SpireVersus.Network.ArenaService').GetMethod('Borrow')
+foreach ($role in 'Host','Client') {
+    $endpoint = Endpoint 11 ([MegaCrit.Sts2.Core.Multiplayer.Game.NetGameType]$role) -Arena
+    foreach ($round in 1,2) {
+        $view = $borrow.Invoke($null, [object[]]@($endpoint.Proxy))
+        $link = [SpireVersus.Network.RaceLink]::new($view,22,12345)
+        if ($endpoint.Handlers.Count -ne 2 -or $endpoint.Subscriptions -lt 1) { throw 'Missing arena handlers' }
+        $link.Publish(0,$round,'AtCheckpoint')
+        $view.Dispose()
+        $link.Dispose()
+        $view.Disconnect([MegaCrit.Sts2.Core.Entities.Multiplayer.NetError]::Quit,$false)
+        if ($endpoint.Handlers.Count -or $endpoint.Subscriptions -or $endpoint.Packets.Count -ne $round) {
+            throw "Arena leaked registrations or lost messages for $role"
+        }
+    }
+}
+'Passed consecutive host and client room teardown without disconnecting the match.'
+
