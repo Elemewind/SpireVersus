@@ -1,0 +1,361 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using Transform2D = Godot.Transform2D;
+using Vector2 = Godot.Vector2;
+using MegaCrit.Sts2.Core.Models.CardPools;
+using System.Runtime.CompilerServices;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.GameActions;
+using System.Runtime.InteropServices;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.CardSelection;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Commands.Builders;
+using MegaCrit.Sts2.Core.Hooks;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Screens.Blitz;
+using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
+using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
+using SpireVersus.Integration;
+
+internal static class StartupTest
+{
+    private const string Owner = "SpireVersus.Race";
+    private sealed record Registration(Type TargetType, string Target, string PatchType, string Patch, bool Prefix);
+
+    private static IEnumerable<Registration> ExpectedHooks()
+    {
+        yield return new(typeof(NMultiplayerSubmenu), "_Ready", "VersusMenu", "AddEntry", true);
+        yield return new(typeof(NJoinFriendScreen), "_Ready", "VersusDesktopJoin", "AddControls", false);
+
+        foreach (var screen in new[] { typeof(NCharacterSelectScreen), typeof(NBlitzScreen) })
+        {
+            yield return new(screen, "AfterInitialized", "RaceController", "ShowOption", false);
+            yield return new(screen, "_Process", "RaceController", "LobbyFrame", false);
+            yield return new(screen, "CleanUpLobby", "RaceController", "LobbyClosed", false);
+            yield return new(screen, "OnEmbarkPressed", "RaceController", "CanEmbark", true);
+        }
+        yield return new(typeof(NGame), "StartNewMultiplayerRun", "RaceController", "Launch", true);
+        yield return new(typeof(RunManager), "CleanUp", "RaceController", "RunClosed", false);
+        yield return new(typeof(RunManager), "EnterNextAct", "RaceController", "EnterNextAct", true);
+        yield return new(typeof(RunManager), "SetStartedWithNeowFlag", "RaceController", "PreparationMap", false);
+        yield return new(typeof(RunManager), "OnEnded", "RaceController", "Ended", true);
+
+        foreach (var (type, target, patch, prefix) in new (Type, string, string, bool)[]
+        {
+            (typeof(RunManager), "SetUpNewMultiplayer", "BindRun", true),
+            (typeof(RunManager), "CreateRoom", "CreateArena", true),
+            (typeof(RunManager), "RemotePlayerDisconnected", "PeerLeft", false),
+            (typeof(NCombatRoom), "PositionPlayersAndPets", "Position", false),
+            (typeof(CombatState), "GetOpponentsOf", "Opponents", true),
+            (typeof(CombatState), "GetTeammatesOf", "Teammates", true),
+            (typeof(CombatState), "get_HittableEnemies", "Hittable", true),
+            (typeof(CardModel), "IsValidTarget", "CardTarget", true),
+            (typeof(PotionModel), "IsValidTarget", "PotionTarget", true),
+            (typeof(NTargetManager), "AllowedToTargetCreature", "PointerTarget", true),
+            (typeof(CombatManager), "StartTurn", "SelectActor", true),
+            (typeof(PlayerCombatState), "IncrementTurnNumber", "AdvanceActor", true),
+            (typeof(ActionQueueSynchronizer), "RequestEnqueue", "LocalAction", true),
+            (typeof(ActionQueueSynchronizer), "EnqueueAction", "HostAction", true),
+            (typeof(CombatManager), "IsCombatEnding", "KeepArenaOpen", true),
+            (typeof(CombatManager), "CheckWinCondition", "CheckOutcome", true)
+        })
+            yield return new(type, target, "NativeDuel", patch, prefix);
+
+        foreach (var (type, target, patch) in new (Type, string, string)[]
+        {
+            (typeof(Hook), "IterateCombatHookListeners", "CombatListeners"),
+            (typeof(CombatManager), "get_Instance", "ResolveManager"),
+            (typeof(CardPileCmd), "AddGeneratedCardsToCombat", "Generate"),
+            (typeof(CreatureCmd), "Add", "AddOwnedCreature"),
+            (typeof(CardCmd), "DiscardAndDraw", "DiscardAndDraw"),
+            (typeof(CardSelectCmd), "FromHand", "FromHand"),
+            (typeof(CardPileCmd), "Draw", "Draw"),
+            (typeof(CombatState), "GetOpponentsOf", "Opponents"),
+            (typeof(CombatState), "GetTeammatesOf", "Teammates"),
+            (typeof(CardModel), "IsValidTarget", "ValidDuelTarget"),
+            (typeof(AttackCommand), "Execute", "Attack"),
+            (typeof(CreatureCmd), "GainBlock", "GrantBlock"),
+            (typeof(PowerCmd), "Apply", "ApplyPower"),
+            (typeof(CreatureCmd), "Damage", "PoisonDamage"),
+            (typeof(PowerCmd), "Decrement", "Decrease"),
+            (typeof(Cmd), "CustomScaledWait", "WaitDuringTick"),
+            (typeof(PlayerCmd), "GainEnergy", "GainEnergy"),
+            (typeof(PlayerCmd), "LoseEnergy", "LoseEnergy"),
+            (typeof(PlayerCmd), "LoseStars", "LoseStars"),
+            (typeof(PlayerCmd), "GainStars", "GrantStars"),
+            (typeof(CreatureCmd), "TriggerAnim", "Animate")
+        })
+            yield return new(type, target, "NativeDuelEffects", patch, true);
+    }
+
+    private static void VerifyHooks(Registration[] expected)
+    {
+        var actual = new List<Registration>();
+        foreach (var method in Harmony.GetAllPatchedMethods())
+        {
+            var info = Harmony.GetPatchInfo(method);
+            foreach (var (patches, prefix) in new[] { (info.Prefixes, true), (info.Postfixes, false) })
+                foreach (var patch in patches.Where(p => p.owner == Owner))
+                {
+                    if (patch.PatchMethod.DeclaringType.Assembly != typeof(RaceController).Assembly)
+                        throw new InvalidOperationException($"Unexpected assembly for {patch.PatchMethod}.");
+                    actual.Add(new(method.DeclaringType, method.Name, patch.PatchMethod.DeclaringType.Name,
+                        patch.PatchMethod.Name, prefix));
+                }
+        }
+        foreach (var hook in expected)
+        {
+            int count = actual.Count(patch => patch == hook);
+            if (count != 1) throw new InvalidOperationException($"Expected exactly one {hook}, found {count}.");
+        }
+        if (actual.Count != expected.Length)
+            throw new InvalidOperationException($"Found {actual.Count} hooks, expected {expected.Length}.");
+    }
+
+    private static void FirstTarget() { }
+    private static void SecondTarget() { }
+    private static void ValidPrefix() { }
+    private static void InvalidPrefix(int nonexistentArgument) { }
+
+    private static void VerifyRollback()
+    {
+        const string rollbackOwner = "SpireVersus.Tests.Rollback";
+        var other = new Harmony("SpireVersus.Tests.Unrelated");
+        var first = AccessTools.DeclaredMethod(typeof(StartupTest), nameof(FirstTarget));
+        var second = AccessTools.DeclaredMethod(typeof(StartupTest), nameof(SecondTarget));
+        other.Patch(first, prefix: new HarmonyMethod(typeof(StartupTest), nameof(ValidPrefix)));
+        try
+        {
+            var type = typeof(RaceController).Assembly.GetType("SpireVersus.Integration.StartupHooks", true);
+            var hooks = Activator.CreateInstance(type, new Harmony(rollbackOwner));
+            var add = type.GetMethod("Add");
+            add.Invoke(hooks, new object[] { first, typeof(StartupTest), nameof(ValidPrefix), true });
+            add.Invoke(hooks, new object[] { second, typeof(StartupTest), nameof(InvalidPrefix), true });
+            try
+            {
+                type.GetMethod("Apply").Invoke(hooks, null);
+                throw new InvalidOperationException("Accepted a prefix with an invalid argument.");
+            }
+            catch (TargetInvocationException error) when (
+                error.InnerException is InvalidOperationException failure && failure.Message.Contains(nameof(InvalidPrefix)))
+            {
+                if (Harmony.GetPatchInfo(first)?.Owners.Contains(other.Id) != true ||
+                    new Harmony(rollbackOwner).GetPatchedMethods().Any())
+                    throw new InvalidOperationException("Rollback left partial hooks or removed an unrelated owner's patch.");
+            }
+        }
+        finally { other.Unpatch(first, HarmonyPatchType.All, other.Id); }
+    }
+
+    private static void VerifyModeOptions()
+    {
+        var assembly = typeof(RaceController).Assembly;
+        var mode = assembly.GetType("SpireVersus.Integration.VersusMode", true);
+        var options = assembly.GetType("SpireVersus.Integration.VersusLobbyOptions", true);
+        var artwork = assembly.GetType("SpireVersus.Integration.VersusArtwork", true);
+        var resourcePath = artwork.GetMethod("ResourcePath", BindingFlags.NonPublic | BindingFlags.Static);
+        var artSlots = new HashSet<string> { (string)resourcePath.Invoke(null,
+            new[] { Enum.Parse(resourcePath.GetParameters()[0].ParameterType, "Multiplayer") }) };
+        var settings = Activator.CreateInstance(options);
+        object Read(object instance, string name) => instance.GetType().GetProperty(name).GetValue(instance);
+        void Write(string name, object value) => options.GetProperty(name).SetValue(settings, value);
+        object Snapshot() => options.GetMethod("ForHost").Invoke(settings, null);
+
+        if (Read(settings, "Transport").ToString() != "Steam")
+            throw new InvalidOperationException("Steam must be the default.");
+        Write("Transport", Enum.Parse(options.GetProperty("Transport").PropertyType, "Lan"));
+        Write("HpMultiplier", (byte)3);
+        Write("Preparation", Enum.Parse(options.GetProperty("Preparation").PropertyType, "Constructed"));
+
+        var expected = new[] { "Standard Race", "Blitz Race", "Standard PvP", "Blitz PvP", "Progressive Duel" };
+        var available = ((IEnumerable)mode.GetField("All").GetValue(null)).Cast<object>().ToArray();
+        if (available.Length != expected.Length)
+            throw new InvalidOperationException("Expected five public modes.");
+        for (int i = 0; i < available.Length; i++)
+        {
+            Write("Mode", available[i]);
+            var snapshot = Snapshot();
+            var selected = Read(snapshot, "Mode");
+            var name = (string)Read(selected, "Title");
+            var description = (string)Read(selected, "Description");
+            var art = (string)resourcePath.Invoke(null, new[] { Read(selected, "Art") });
+            if (name != expected[i] || string.IsNullOrWhiteSpace(description) ||
+                string.IsNullOrWhiteSpace((string)Read(selected, "ShortDescription")) ||
+                !art.StartsWith("res://", StringComparison.Ordinal) || !artSlots.Add(art) ||
+                Read(selected, "GameMode").ToString() != (i is 1 or 3 ? "Blitz" : "Standard") ||
+                (bool)Read(selected, "Checkpoints") != (i is 2 or 3) || (bool)Read(selected, "Progressive") != (i == 4) ||
+                Read(snapshot, "Transport").ToString() != "Lan" || (byte)Read(snapshot, "HpMultiplier") != (i < 2 ? 1 : 3) ||
+                Read(snapshot, "Preparation").ToString() != (i == 4 ? "Constructed" : "ChooseInLobby"))
+                throw new InvalidOperationException($"Incorrect route or settings for {name}.");
+
+            string Summary(bool lan, string address) => (string)mode.GetMethod("LobbySummary")
+                .Invoke(selected, new object[] { lan, (byte)3, address });
+            string hostAddress = "192.0.2.1:33771";
+            string summary = Summary(true, hostAddress);
+            var settingsText = i < 2 ? "" : " · 3 Lives · 3× HP";
+            if (summary != $"{name}\nLAN{settingsText}\n{hostAddress}" ||
+                Summary(true, null) != $"{name}\nLAN{settingsText}" ||
+                Summary(false, hostAddress) != $"{name}\nSteam{settingsText}")
+                throw new InvalidOperationException($"Incorrect lobby caption for {name}.");
+        }
+        Console.WriteLine("Passed all five mode routes and captions, six independent artwork slots, Steam default and retained LAN settings.");
+    }
+
+    // Inert identity fixtures only. Never start a game, execute effects or initialize ModelDb here.
+    private static void VerifyArenaRouting()
+    {
+        var type = typeof(RaceController).Assembly.GetType("SpireVersus.Integration.NativeDuel", true);
+        static T Shell<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+        static void Set(object instance, string field, object value) =>
+            AccessTools.Field(instance.GetType(), field).SetValue(instance, value);
+        var arena = RuntimeHelpers.GetUninitializedObject(type);
+        var state = Shell<CombatState>();
+        var run = Shell<RunState>();
+        var players = new List<Player> { Shell<Player>(), Shell<Player>() };
+        var bodies = new List<Creature>();
+        for (int i = 0; i < 2; i++)
+        {
+            var body = Shell<Creature>();
+            Set(players[i], "<NetId>k__BackingField", (ulong)(11 + i));
+            Set(players[i], "<Creature>k__BackingField", body);
+            Set(body, "<Player>k__BackingField", players[i]);
+            Set(body, "<CombatState>k__BackingField", state);
+            bodies.Add(body);
+        }
+        Set(run, "_players", players);
+        Set(state, "_allies", bodies);
+        Set(state, "_enemies", new List<Creature>());
+        Set(state, "<CurrentSide>k__BackingField", CombatSide.Player);
+        Set(arena, "run", run);
+        Set(arena, "combat", state);
+        var active = AccessTools.Field(type, "current");
+        var choose = AccessTools.Method(type, "ChooseActor");
+        var hostAction = AccessTools.Method(type, "HostAction");
+        bool Accept(int seat, ulong sender)
+        {
+            var action = Shell<EndPlayerTurnAction>();
+            Set(action, "_player", players[seat]);
+            return (bool)hostAction.Invoke(null, new object[] { action, sender });
+        }
+        active.SetValue(null, arena);
+        try
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (state.GetOpponentsOf(bodies[i]).Single() != bodies[1-i] ||
+                    state.GetTeammatesOf(bodies[i]).Single() != bodies[i])
+                    throw new InvalidOperationException("Incorrect native arena allegiance.");
+            }
+            Set(arena, "opponent", players[1].NetId);
+            Set(arena, "activeTurn", new object());
+            var caption = type.GetProperty("TurnCaption", BindingFlags.NonPublic | BindingFlags.Static);
+            foreach (int starter in new[] { 0, 1 })
+            {
+                Set(arena, "nextSeat", starter);
+                for (int step = 0; step < 4; step++)
+                {
+                    int seat = step == 2 ? 1-starter : starter;
+                    var participants = new List<Player>();
+                    if (step == 1) participants.Add(players[starter]);
+                    choose.Invoke(arena, new object[] { participants });
+                    if ((string)caption.GetValue(null) != (seat == 0 ? "Your turn" : "Opponent’s turn") ||
+                        participants.Single() != players[seat] || !Accept(seat, players[seat].NetId) ||
+                        Accept(1-seat, players[1-seat].NetId) || Accept(seat, players[1-seat].NetId))
+                        throw new InvalidOperationException("Incorrect native actor or sender guard.");
+                }
+            }
+            var turnType = AccessTools.Field(type, "Turn").GetValue(null) as Type;
+            var check = AccessTools.Method(typeof(CombatManager), "CheckWinCondition", new[] { turnType });
+            var manager = Shell<CombatManager>();
+            foreach (int survivor in new[] { 0, 1, -1 })
+            {
+                var turn = Activator.CreateInstance(turnType, new object[] { state });
+                var inProgress = turnType.GetProperty("IsInProgress");
+                var live = turnType.GetProperty("IsLive");
+                inProgress.SetValue(turn, true);
+                Set(arena, "ended", false);
+                foreach (var body in bodies) Set(body, "_currentHp", 3);
+                bool Check() => ((Task<bool>)check.Invoke(manager, new[] { turn })).GetAwaiter().GetResult();
+                if (Check() || !(bool)live.GetValue(turn)) throw new Exception("Nonlethal duel ended early.");
+                int reports = 0;
+                Set(arena, "roundEnded", (Action<ulong?>)(winner =>
+                {
+                    if ((bool)live.GetValue(turn) || winner != (survivor < 0 ? (ulong?)null : players[survivor].NetId))
+                        throw new Exception("Published before native turn loop stopped or wrong winner.");
+                    reports++;
+                }));
+                var waiting = new TaskCompletionSource<Func<Task>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                turnType.GetProperty("BeginEnemyTurnSignalSource").SetValue(turn, waiting);
+                for (int i = 0; i < 2; i++) if (i != survivor) Set(bodies[i], "_currentHp", 0);
+                if (!Check() || !Check() || !waiting.Task.IsCanceled || reports != 1)
+                    throw new Exception("Lethal check leaked a pending enemy turn or published duplicate results.");
+            }
+            Console.WriteLine("Passed native win checks for nonlethal, either player dying, and simultaneous death. Terminal checks canceled the enemy-turn wait before one result.");
+            Set(arena, "ended", true);
+            if (Accept(1, 12)) throw new InvalidOperationException("Accepted an action after duel completion.");
+        }
+        finally { active.SetValue(null, null); }
+        if (!Accept(1, 12)) throw new InvalidOperationException("Native guard leaked outside the duel.");
+        Console.WriteLine("Passed native allegiance, both starters, alternating and bonus turns, sender and completion guards with inert fixtures.");
+    }
+
+    private static void VerifyPreparationAndFacing()
+    {
+        var assembly = typeof(RaceController).Assembly;
+        var preparation = assembly.GetType("SpireVersus.Integration.ProgressiveDuel", true);
+        var options = AccessTools.Method(preparation, "RewardOptions");
+        foreach (var poolType in new[] { typeof(SilentCardPool), typeof(IroncladCardPool) })
+        {
+            var pool = (CardPoolModel)RuntimeHelpers.GetUninitializedObject(poolType);
+            var reward = (CardCreationOptions)options.Invoke(null, new object[] { pool, false });
+            if (reward.CardPools.Single() != pool || !reward.Flags.HasFlag(CardCreationFlags.NoCardPoolModifications) ||
+                (int)AccessTools.Field(preparation, "DraftOfferSize").GetRawConstantValue() != 3)
+                throw new Exception("Draft configuration lost the character pool or three-card offer.");
+        }
+        var mirror = AccessTools.Method(assembly.GetType("SpireVersus.Integration.NativeDuel"), "MirrorVisuals");
+        var original = new Transform2D(new Vector2(-2, .6f), new Vector2(.4f, 1.5f), new Vector2(13, -8));
+        var flipped = (Transform2D)mirror.Invoke(null, new object[] { original });
+        if (flipped.Origin != original.Origin || flipped.X != new Vector2(2, .6f) ||
+            flipped.Y != new Vector2(-.4f, 1.5f))
+            throw new Exception("Visual mirror changed the authored origin, vertical scale or tilt.");
+        Console.WriteLine("Passed Silent and Ironclad reward configuration and mirroring of a custom skin transform.");
+    }
+
+    public static int Main()
+    {
+        try
+        {
+            if (Environment.Version.Major != 9)
+                throw new InvalidOperationException($"Expected the game's .NET 9 runtime, got {RuntimeInformation.FrameworkDescription}.");
+            var expected = ExpectedHooks().ToArray();
+            RaceController.Initialize();
+            VerifyHooks(expected);
+            RaceController.Initialize();
+            VerifyHooks(expected);
+            VerifyRollback();
+            VerifyModeOptions();
+            VerifyArenaRouting();
+            VerifyPreparationAndFacing();
+            Console.WriteLine($"Passed startup on {RuntimeInformation.FrameworkDescription} with {expected.Length} required hooks, no duplicate registrations and owner-scoped rollback.");
+            LanHandshake.Verify();
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+    }
+}

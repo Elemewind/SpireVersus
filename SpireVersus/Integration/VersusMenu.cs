@@ -1,7 +1,6 @@
-using System;
 using System.Reflection;
+using System.Threading.Tasks;
 using Godot;
-using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Runs;
 
@@ -9,64 +8,59 @@ namespace SpireVersus.Integration
 {
     internal static class VersusMenu
     {
-        private static readonly string[] fields = {"_standardButton","_blitzButton","_dailyButton","_dreadButton","_customButton"};
-        private static readonly string[] handlers = {"OnStandardPressed","OnBlitzPressed","OnDailyPressed","OnDreadPressed","OnCustomPressed"};
-        private static readonly string[] titles = {"Standard Race","Blitz Race","Standard PvP","Blitz PvP","Progressive Duel"};
-        private static bool choosing;
-        internal static int Pending { get; private set; } = -1;
-        internal static int TakeMode() { int mode=Pending; Pending=-1; return mode; }
+        private static MethodInfo startSteam;
+        private static VersusHostOptions pending;
 
-        internal static void Install(Harmony h)
+        internal static void RegisterHooks(StartupHooks hooks)
         {
-            void Hook(Type t,string name,string callback,bool prefix)
+            startSteam = StartupHooks.RequireDeclared(typeof(NMultiplayerHostSubmenu), "StartHostAsync",
+                typeof(GameMode), typeof(bool), typeof(Control), typeof(NSubmenuStack));
+            var target = StartupHooks.RequireDeclared(typeof(NMultiplayerSubmenu), "_Ready");
+            hooks.Add(target, typeof(VersusMenu), nameof(AddEntry), true);
+            hooks.Add(StartupHooks.RequireDeclared(typeof(NJoinFriendScreen), "_Ready"),
+                typeof(VersusDesktopJoin), nameof(VersusDesktopJoin.AddControls), false);
+        }
+
+        private static void AddEntry(NMultiplayerSubmenu __instance)
+        {
+            var buttons = __instance.GetNode<HBoxContainer>("ButtonContainer");
+            if (buttons.HasNode("SpireVersusPanel")) return;
+            var entry = VersusUi.SelectionPanel(buttons, "SpireVersusPanel", "Spire Versus",
+                "Challenge another player in competitive races and PvP battles.", VersusArt.Multiplayer);
+            VersusModeScreen screen = null;
+            entry.Released += _ =>
             {
-                var patch=new HarmonyMethod(typeof(VersusMenu),callback);
-                h.Patch(AccessTools.Method(t,name),prefix ? patch : null,prefix ? null : patch);
-            }
-            Hook(typeof(NMultiplayerSubmenu),"_Ready",nameof(AddPanel),false);
-            Hook(typeof(NMultiplayerSubmenu),"OnSubmenuOpened",nameof(Clear),true);
-            Hook(typeof(NMultiplayerHostSubmenu),"OnSubmenuOpened",nameof(ShowModes),false);
-            foreach (var method in handlers) Hook(typeof(NMultiplayerHostSubmenu),method,nameof(Select),true);
-        }
-
-        private static void Clear() { choosing=false; Pending=-1; }
-        private static void LabelPanel(NSubmenuButton panel,string text)
-        {
-            var title=(Label)AccessTools.Field(typeof(NSubmenuButton),"_title").GetValue(panel);
-            title.Text=text;
-            ((CanvasItem)AccessTools.Field(typeof(NSubmenuButton),"_description").GetValue(panel)).Hide();
-        }
-        private static void AddPanel(NMultiplayerSubmenu __instance,NSubmenuButton ____hostButton)
-        {
-            var panel=(NSubmenuButton)____hostButton.Duplicate((int)Node.DuplicateFlags.UseInstantiation);
-            panel.Name="Versus";
-            ____hostButton.GetParent().AddChild(panel);
-            LabelPanel(panel,"Versus");
-            panel.Released += _ => {
-                choosing=true;
-                var stack=(NSubmenuStack)AccessTools.Field(typeof(NMultiplayerSubmenu),"_stack").GetValue(__instance);
-                stack.PushSubmenuType<NMultiplayerHostSubmenu>();
+                var stack = (NSubmenuStack)HarmonyLib.AccessTools.DeclaredField(typeof(NSubmenu), "_stack").GetValue(__instance);
+                if (!GodotObject.IsInstanceValid(screen))
+                {
+                    screen = new VersusModeScreen(stack) { Name = "SpireVersusModes", Visible = false };
+                    screen.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+                    stack.AddChild(screen);
+                    screen.EnsureBuilt();
+                }
+                if (__instance.Visible && !screen.Visible)
+                    stack.Push(screen);
             };
         }
 
-        private static void ShowModes(NMultiplayerHostSubmenu __instance)
+        internal static VersusHostOptions TakeHostOptions()
         {
-            for (int i=0;i<fields.Length;i++)
-            {
-                var panel=(NSubmenuButton)AccessTools.Field(typeof(NMultiplayerHostSubmenu),fields[i]).GetValue(__instance);
-                if (!choosing) { ((CanvasItem)AccessTools.Field(typeof(NSubmenuButton),"_description").GetValue(panel)).Show(); continue; }
-                panel.Show();
-                panel.SetEnabled(true);
-                LabelPanel(panel,titles[i]);
-            }
+            var options = pending;
+            pending = null;
+            return options;
         }
-        private static bool Select(NMultiplayerHostSubmenu __instance,MethodBase __originalMethod)
+
+        internal static async Task CreateLobby(VersusHostOptions options, Control loading, NSubmenuStack stack)
         {
-            if (!choosing) return true;
-            Pending=Array.IndexOf(handlers,__originalMethod.Name);
-            var nativeMode=Pending==1 || Pending==3 ? GameMode.Blitz : GameMode.Standard;
-            AccessTools.Method(typeof(NMultiplayerHostSubmenu),"StartHost").Invoke(__instance,new object[]{nativeMode,false});
-            return false;
+            pending = options;
+            try
+            {
+                if (options.Transport == VersusTransport.Lan)
+                    VersusLanHost.Start(options.Mode.GameMode, loading, stack);
+                else
+                    await (Task)startSteam.Invoke(null, new object[] { options.Mode.GameMode, false, loading, stack });
+            }
+            finally { pending = null; }
         }
     }
 }

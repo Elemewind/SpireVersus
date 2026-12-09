@@ -278,12 +278,11 @@ namespace SpireVersus.Integration
             ? id : throw new NotSupportedException($"Unknown peer card {entry}");
         private static Dictionary<Type,DuelCard> ModelTypes => catalog.Value.Types;
 
-        public static void Install(Harmony harmony)
+        internal static void RegisterHooks(StartupHooks hooks)
         {
             void Patch(Type type, string name, Func<MethodInfo,bool> filter, string callback)
             {
-                var method = AccessTools.GetDeclaredMethods(type).Single(m => m.Name == name && filter(m));
-                harmony.Patch(method, prefix: new HarmonyMethod(typeof(NativeDuelEffects), callback));
+                hooks.Add(StartupHooks.RequireDeclared(type, name, filter), typeof(NativeDuelEffects), callback, true);
             }
             Patch(typeof(Hook), "IterateCombatHookListeners", m => true, nameof(CombatListeners));
             Patch(typeof(CombatManager),"get_Instance",m => true,nameof(ResolveManager));
