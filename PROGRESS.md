@@ -1,5 +1,11 @@
 # Spire Versus progress
 
+## Next update — Progressive Duel card pools (December 9, 2026)
+
+**Priority for deckbuilding.** Use each player's own character pool in Drafted, Constructed, Randomized and between-round card offers. A Silent player gets only Silent cards, regardless of the opponent's character. Drafted must offer **one pick from three cards** at each step. These changes are planned. The 0.5.1 build still uses mixed pools and two-card drafts.
+
+**Deferred idea.** A configurable option could give the round winner a chance at a colorless card. Keep colorless cards out of the default offers.
+
 ## 0.5.1 experimental — Native PvP with acquired and constructed decks
 
 Based on `4b58c76` on `codex/spire-versus-native-duel`, targeting STS2 v0.114.0 / a7b9a9c0. Install the same protocol 6 build on both peers. Use **Progressive Duel → Constructed → Create Lobby** for the vanilla catalog. **Starter fight** retains the separate one-fight diagnostic.
@@ -8,7 +14,17 @@ The normal PvP paths now use `NativeSeries`, `ArenaRun` and `NativeDuel`. Both p
 
 Constructed enumerates vanilla pools except Deprecated, without a per-card compatibility list. Drafts, random picks and new-card rewards use native character and colorless reward generation. Existing eight-card preparation, final targeted pick, starting relic options, three lives and upgrades remain. Cards that depend on monsters, co-op allies or specific resources may behave differently in a two-player arena. No card-by-card guarantee.
 
-Build and default regression runner passed. DuelRules, RaceLink (including build, digest and result packets plus two rounds of host/client handler cleanup), legacy QuickDuel, startup with 52 hooks on .NET 9.0.7 and simulated LAN negotiation passed. The headless packet fixture preallocates a buffer because native buffer growth logs through the absent Godot engine. NativeEffects was compiled only under the existing isolation rules. Live card selection, room entry, multiplayer combat, rewards, repeated room transitions and PvE restoration still need [device testing](SpireVersus/TESTING_CHECKLIST.md).
+Build and default regression runner passed. DuelRules, RaceLink (including build, digest and result packets plus two rounds of host/client handler cleanup), legacy QuickDuel, startup with 52 hooks on .NET 9.0.7 and simulated LAN negotiation passed. The headless packet fixture preallocates a buffer because native buffer growth logs through the absent Godot engine. NativeEffects was compiled only under the existing isolation rules.
+
+### Live playtest feedback — December 8, 2026
+
+The player reported that PvP worked very well overall with the cards tried so far. Full card coverage, rewards, repeated room transitions and PvE restoration remain unverified.
+
+**High priority — loud audio on both devices and a laptop crash around lethal Poison.** In the initial report, Player 1 died from Poison applied by Player 2 (the Silent). The follow-up reports very loud, rapidly repeating audio on both devices. The laptop lagged and crashed while the phone kept running. It is unclear whether the Windows game alone or the whole system crashed. The cause and frequency are unknown. Audio spam could be a symptom or a contributor. See the [muted retest checklist](SpireVersus/TESTING_CHECKLIST.md#audio-loop-and-crash-retest).
+
+**Progressive Duel feedback.** Drafted feels too random. Each pick offers two cards drawn from the combined character and colorless reward pools. The player also prefers keeping the HUD in the top right with numerical lives and no heart icons.
+
+Other requests for the next update include improving the PvP UI and investigating whether third-party character skins can face the correct direction when shown as the opponent. No specific skin mod was identified.
 
 ## 0.5.0 experimental — Native two-player combat proof
 
