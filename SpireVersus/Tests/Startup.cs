@@ -3,6 +3,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
+using Transform2D = Godot.Transform2D;
+using Vector2 = Godot.Vector2;
+using MegaCrit.Sts2.Core.Models.CardPools;
 using System.Runtime.CompilerServices;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions;
@@ -254,6 +258,9 @@ internal static class StartupTest
                     state.GetTeammatesOf(bodies[i]).Single() != bodies[i])
                     throw new InvalidOperationException("Incorrect native arena allegiance.");
             }
+            Set(arena, "opponent", players[1].NetId);
+            Set(arena, "activeTurn", new object());
+            var caption = type.GetProperty("TurnCaption", BindingFlags.NonPublic | BindingFlags.Static);
             foreach (int starter in new[] { 0, 1 })
             {
                 Set(arena, "nextSeat", starter);
@@ -263,17 +270,67 @@ internal static class StartupTest
                     var participants = new List<Player>();
                     if (step == 1) participants.Add(players[starter]);
                     choose.Invoke(arena, new object[] { participants });
-                    if (participants.Single() != players[seat] || !Accept(seat, players[seat].NetId) ||
+                    if ((string)caption.GetValue(null) != (seat == 0 ? "Your turn" : "Opponent’s turn") ||
+                        participants.Single() != players[seat] || !Accept(seat, players[seat].NetId) ||
                         Accept(1-seat, players[1-seat].NetId) || Accept(seat, players[1-seat].NetId))
                         throw new InvalidOperationException("Incorrect native actor or sender guard.");
                 }
             }
+            var turnType = AccessTools.Field(type, "Turn").GetValue(null) as Type;
+            var check = AccessTools.Method(typeof(CombatManager), "CheckWinCondition", new[] { turnType });
+            var manager = Shell<CombatManager>();
+            foreach (int survivor in new[] { 0, 1, -1 })
+            {
+                var turn = Activator.CreateInstance(turnType, new object[] { state });
+                var inProgress = turnType.GetProperty("IsInProgress");
+                var live = turnType.GetProperty("IsLive");
+                inProgress.SetValue(turn, true);
+                Set(arena, "ended", false);
+                foreach (var body in bodies) Set(body, "_currentHp", 3);
+                bool Check() => ((Task<bool>)check.Invoke(manager, new[] { turn })).GetAwaiter().GetResult();
+                if (Check() || !(bool)live.GetValue(turn)) throw new Exception("Nonlethal duel ended early.");
+                int reports = 0;
+                Set(arena, "roundEnded", (Action<ulong?>)(winner =>
+                {
+                    if ((bool)live.GetValue(turn) || winner != (survivor < 0 ? (ulong?)null : players[survivor].NetId))
+                        throw new Exception("Published before native turn loop stopped or wrong winner.");
+                    reports++;
+                }));
+                var waiting = new TaskCompletionSource<Func<Task>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                turnType.GetProperty("BeginEnemyTurnSignalSource").SetValue(turn, waiting);
+                for (int i = 0; i < 2; i++) if (i != survivor) Set(bodies[i], "_currentHp", 0);
+                if (!Check() || !Check() || !waiting.Task.IsCanceled || reports != 1)
+                    throw new Exception("Lethal check leaked a pending enemy turn or published duplicate results.");
+            }
+            Console.WriteLine("Passed native win checks for nonlethal, either player dying, and simultaneous death. Terminal checks canceled the enemy-turn wait before one result.");
             Set(arena, "ended", true);
             if (Accept(1, 12)) throw new InvalidOperationException("Accepted an action after duel completion.");
         }
         finally { active.SetValue(null, null); }
         if (!Accept(1, 12)) throw new InvalidOperationException("Native guard leaked outside the duel.");
         Console.WriteLine("Passed native allegiance, both starters, alternating and bonus turns, sender and completion guards with inert fixtures.");
+    }
+
+    private static void VerifyPreparationAndFacing()
+    {
+        var assembly = typeof(RaceController).Assembly;
+        var preparation = assembly.GetType("SpireVersus.Integration.ProgressiveDuel", true);
+        var options = AccessTools.Method(preparation, "RewardOptions");
+        foreach (var poolType in new[] { typeof(SilentCardPool), typeof(IroncladCardPool) })
+        {
+            var pool = (CardPoolModel)RuntimeHelpers.GetUninitializedObject(poolType);
+            var reward = (CardCreationOptions)options.Invoke(null, new object[] { pool, false });
+            if (reward.CardPools.Single() != pool || !reward.Flags.HasFlag(CardCreationFlags.NoCardPoolModifications) ||
+                (int)AccessTools.Field(preparation, "DraftOfferSize").GetRawConstantValue() != 3)
+                throw new Exception("Draft configuration lost the character pool or three-card offer.");
+        }
+        var mirror = AccessTools.Method(assembly.GetType("SpireVersus.Integration.NativeDuel"), "MirrorVisuals");
+        var original = new Transform2D(new Vector2(-2, .6f), new Vector2(.4f, 1.5f), new Vector2(13, -8));
+        var flipped = (Transform2D)mirror.Invoke(null, new object[] { original });
+        if (flipped.Origin != original.Origin || flipped.X != new Vector2(2, .6f) ||
+            flipped.Y != new Vector2(-.4f, 1.5f))
+            throw new Exception("Visual mirror changed the authored origin, vertical scale or tilt.");
+        Console.WriteLine("Passed Silent and Ironclad reward configuration and mirroring of a custom skin transform.");
     }
 
     public static int Main()
@@ -290,6 +347,7 @@ internal static class StartupTest
             VerifyRollback();
             VerifyModeOptions();
             VerifyArenaRouting();
+            VerifyPreparationAndFacing();
             Console.WriteLine($"Passed startup on {RuntimeInformation.FrameworkDescription} with {expected.Length} required hooks, no duplicate registrations and owner-scoped rollback.");
             LanHandshake.Verify();
             return 0;

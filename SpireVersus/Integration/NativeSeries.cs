@@ -30,7 +30,8 @@ namespace SpireVersus.Integration
         internal bool InCombat => arena.InCombat;
         internal bool Stopped => stop.IsCancellationRequested;
         internal string Status { get; private set; }
-        internal string LivesDisplay => $"Lives {series.Lives(seat)}   Opponent {series.Lives(1-seat)}";
+        internal int RoundNumber => series.Winner >= 0 ? series.Round : series.Round + 1;
+        internal string LivesDisplay => $"Lives   You {series.Lives(seat)}/3   Opponent {series.Lives(1-seat)}/3";
 
         internal NativeSeries(INetGameService net, ulong peer, RaceAgreement agreement, Control surface, RunState solo)
         {
@@ -158,6 +159,7 @@ namespace SpireVersus.Integration
         {
             if (Stopped) return;
             Status = reason;
+            if (arena.InCombat) NativeDuel.InterruptRound();
             stop.Cancel();
             preparation?.Dispose();
             if (GodotObject.IsInstanceValid(surface))

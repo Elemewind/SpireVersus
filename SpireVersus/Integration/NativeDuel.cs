@@ -35,12 +35,16 @@ namespace SpireVersus.Integration
         private CombatState combat;
         private Player actor;
         private bool ended;
+        private object activeTurn;
         private Action<ulong> completed;
+        private readonly Action<ulong?> roundEnded;
+        private const string Mirrored = "spire_versus_mirrored";
 
         // Internal in 0.114.0. Resolve these at startup so an incompatible build fails before embark.
         private static readonly Type Turn = typeof(CombatManager).Assembly.GetType(
             "MegaCrit.Sts2.Core.Combat.CombatTurnState", true);
         private static readonly PropertyInfo TurnCombat = RequireProperty("State", typeof(CombatState));
+        private static readonly MethodInfo CancelTurn = StartupHooks.RequireDeclared(Turn, "Cancel", Type.EmptyTypes);
         private static readonly PropertyInfo Participants = RequireProperty("PlayersTakingExtraTurn", typeof(List<Player>));
         private static readonly FieldInfo Monsters = AccessTools.DeclaredField(typeof(EncounterModel), "_monstersWithSlots");
 
@@ -82,6 +86,13 @@ namespace SpireVersus.Integration
             this.service = service;
             this.opponent = opponent;
             nextSeat = (int)(session & 1);
+            roundEnded = winner => Callable.From(() =>
+            {
+                if (current != this) return;
+                Log.Info($"[Spire Versus] Native duel turn loop stopped. Winner {winner?.ToString() ?? "draw"}.");
+                if (completed != null) completed(winner ?? 0);
+                else ShowResult(winner == null ? "Draw" : winner == service.NetId ? "Victory" : "Defeat");
+            }).CallDeferred();
         }
 
         internal static void Arm(INetGameService service, ulong opponent, ulong session)
@@ -132,15 +143,32 @@ namespace SpireVersus.Integration
 
         private static bool InArena(ICombatState state) => state != null && ReferenceEquals(current?.combat, state);
 
-        private static void Position(List<NCreature> creatureNodes)
+        private static void Position(NCombatRoom __instance, List<NCreature> creatureNodes)
         {
             var duel = current;
             if (duel?.combat == null) return;
+            if (duel.completed == null && __instance.GetNodeOrNull<CanvasLayer>("SpireVersusStarterHud") == null)
+            {
+                var layer = new CanvasLayer { Name = "SpireVersusStarterHud", Layer = 8 };
+                __instance.AddChild(layer);
+                var hud = new MatchHud(layer);
+                var tree = __instance.GetTree();
+                void UpdateHud() => hud.Display("Starter fight", null, duel.ended ? "Fight over" : TurnCaption);
+                tree.ProcessFrame += UpdateHud;
+                layer.TreeExiting += () => tree.ProcessFrame -= UpdateHud;
+                UpdateHud();
+            }
             foreach (var node in creatureNodes)
             {
                 if (!InArena(node.Entity.CombatState) || Owner(node.Entity)?.NetId != duel.opponent) continue;
-                var body = node.Visuals.GetCurrentBody();
-                body.Scale = new Vector2(-Math.Abs(body.Scale.X), body.Scale.Y);
+                // Flip the visual parent once. Replacement bodies, layered skins and animations
+                // inherit its transform while health bars and the creature hitbox stay upright.
+                var visuals = node.Visuals;
+                if (GodotObject.IsInstanceValid(visuals) && !visuals.HasMeta(Mirrored))
+                {
+                    visuals.Transform = MirrorVisuals(visuals.Transform);
+                    visuals.SetMeta(Mirrored, true);
+                }
                 // Mirror only the presentation. Combat IDs and player order must match on both peers.
                 var point = node.GetGlobalTransformWithCanvas().Origin;
                 var width = node.GetViewportRect().Size.X;
@@ -149,6 +177,20 @@ namespace SpireVersus.Integration
                     var parent = node.GetParent<CanvasItem>().GetGlobalTransformWithCanvas();
                     node.Position = parent.AffineInverse() * new Vector2(width - point.X, point.Y);
                 }
+            }
+        }
+
+        internal static Transform2D MirrorVisuals(Transform2D authored) =>
+            new(new Vector2(-authored.X.X, authored.X.Y), new Vector2(-authored.Y.X, authored.Y.Y), authored.Origin);
+
+        internal static string TurnCaption
+        {
+            get
+            {
+                var duel = current;
+                if (duel?.actor == null || duel.activeTurn == null || duel.ended) return null;
+                if (duel.combat.CurrentSide != CombatSide.Player) return "Resolving turn";
+                return duel.actor.NetId == duel.opponent ? "Opponent’s turn" : "Your turn";
             }
         }
 
@@ -203,7 +245,10 @@ namespace SpireVersus.Integration
 
         private static void SelectActor(object turnState)
         {
-            if (!OurTurnState(turnState) || current.combat.CurrentSide != CombatSide.Player || current.ended) return;
+            if (!OurTurnState(turnState)) return;
+            current.activeTurn = turnState;
+            if (current.ended) { CancelTurn.Invoke(turnState, null); return; }
+            if (current.combat.CurrentSide != CombatSide.Player) return;
             var duel = current;
             // The native single-participant path handles hand setup, readiness of nonparticipants
             // and end-of-turn pile processing. The engine clears the list before testing bonus turns.
@@ -250,19 +295,15 @@ namespace SpireVersus.Integration
         {
             if (!OurTurnState(turnState)) return true;
             var duel = current;
-            var alive = duel.run.Players.Where(p => p.Creature.IsAlive).ToArray();
-            if (!duel.ended && alive.Length == 2) return true;
-            if (!duel.ended && duel.completed != null)
+            if (!duel.ended)
             {
-                duel.ended = true;
-                ulong winner = alive.Length == 1 ? alive[0].NetId : 0;
-                Callable.From(() =>
-                {
-                    if (current == duel) duel.completed(winner);
-                }).CallDeferred();
+                var alive = duel.run.Players.Where(p => p.Creature.IsAlive).ToArray();
+                if (alive.Length == 2) return true;
+                // StartCombatInternal tests IsLive independently of CheckWinCondition's result.
+                // Cancel also wakes pending turn signals before the deferred room handoff.
+                duel.StopTurns(turnState);
+                duel.roundEnded(alive.Length == 1 ? alive[0].NetId : null);
             }
-            else if (!duel.ended)
-                duel.Finish(alive.Length == 0 ? "Draw" : alive[0].NetId == duel.service.NetId ? "Victory" : "Defeat");
             __result = Task.FromResult(true);
             return false;
         }
@@ -272,22 +313,34 @@ namespace SpireVersus.Integration
             if (current?.opponent == __0 && current.completed == null) current.Finish("Opponent disconnected");
         }
 
+        private void StopTurns(object turnState)
+        {
+            ended = true;
+            if (turnState != null) CancelTurn.Invoke(turnState, null);
+        }
+
+        internal static void InterruptRound()
+        {
+            if (current != null && !current.ended) current.StopTurns(current.activeTurn);
+        }
+
         private void Finish(string result)
         {
             if (ended) return;
-            ended = true;
+            StopTurns(activeTurn);
+            Callable.From(() => { if (current == this) ShowResult(result); }).CallDeferred();
+        }
+
+        private void ShowResult(string result)
+        {
             Log.Info($"[Spire Versus] Native duel ended. {result}.");
-            Callable.From(() =>
+            var popup = NErrorPopup.Create("Spire Versus", result, false);
+            popup.TreeExited += () =>
             {
-                if (current != this) return;
-                var popup = NErrorPopup.Create("Spire Versus", result, false);
-                popup.TreeExited += () =>
-                {
-                    if (current == this && !RunManager.Instance.IsCleaningUp)
-                        _ = NGame.Instance.ReturnToMainMenuAfterRun();
-                };
-                NModalContainer.Instance.Add(popup);
-            }).CallDeferred();
+                if (current == this && !RunManager.Instance.IsCleaningUp)
+                    _ = NGame.Instance.ReturnToMainMenuAfterRun();
+            };
+            NModalContainer.Instance.Add(popup);
         }
     }
 }

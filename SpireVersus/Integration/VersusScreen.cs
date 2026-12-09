@@ -89,7 +89,7 @@ namespace SpireVersus.Integration
             var prep = VersusUi.Column(5);
             preparationGroup = prep;
             modeSettings.AddChild(prep);
-            prep.AddChild(VersusUi.Text("Choose how you prepare your starting deck. Your opponent makes their own choice."));
+            prep.AddChild(VersusUi.Text("Use your character’s cards. Drafted: pick 1 of 3 eight times. Constructed: choose eight cards. Randomized: roll an eight-card deck."));
             preparation = VersusUi.Action(prep, "", () =>
             {
                 options.Preparation = (DuelPreparation)(((int)options.Preparation + 1) % 4);

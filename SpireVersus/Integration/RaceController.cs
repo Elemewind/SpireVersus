@@ -40,7 +40,8 @@ namespace SpireVersus.Integration
         private static double retry;
         private static SceneTree tree;
         private static CanvasLayer overlay;
-        private static Label progress;
+        private static MatchHud hud;
+        private static string displayedTurn;
         private static string displayedStatus;
         private static bool interrupted, reportedEnd;
         private static readonly object initializationLock = new();
@@ -230,15 +231,8 @@ namespace SpireVersus.Integration
             tree.ProcessFrame += Update;
             pumping = true;
             overlay = new CanvasLayer { Layer = 8 };
-            progress = VersusUi.Text("", 21);
             tree.Root.AddChild(overlay);
-            overlay.AddChild(progress);
-            progress.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight);
-            progress.OffsetLeft = -380;
-            progress.OffsetRight = -24;
-            progress.OffsetTop = 80;
-            progress.OffsetBottom = 130;
-            progress.MouseFilter = Control.MouseFilterEnum.Ignore;
+            hud = new MatchHud(overlay);
             agreement.Link.OpponentAdvanced += OnOpponent;
             agreement.Link.RaceEnded += OnResult;
             if (agreement.Checkpoints || agreement.Progressive)
@@ -271,25 +265,21 @@ namespace SpireVersus.Integration
 
         private static void RefreshStatus()
         {
+            if (hud == null) return;
             displayedStatus = checkpoints?.Status;
-            if (checkpoints?.Stopped == true) progress.Text = checkpoints.Status;
-            else if (agreement.Link.Winner is ulong winner)
-                progress.Text = winner == service.NetId ? "Race won" : "Race lost";
-            else if (interrupted) progress.Text = "Race interrupted";
-            else
-            {
-                if (agreement.Progressive)
-                {
-                    progress.Text = $"{checkpoints?.LivesDisplay}\n{checkpoints?.Status}";
-                    return;
-                }
-                var peer=agreement.Link;
-                string detail=peer.OpponentRevision==0 ? "Opponent starting" :
-                    $"Opponent {peer.OpponentCharacter}   {peer.OpponentHp}/{peer.OpponentMaxHp} HP   Act {peer.OpponentAct+1}   Floor {peer.OpponentFloor}   {peer.OpponentStatus}";
-                progress.Text = checkpoints == null ? detail : $"{detail}\n{checkpoints.LivesDisplay}";
-                if (checkpoints?.Status is string status && !status.StartsWith("Lives ",StringComparison.Ordinal))
-                    progress.Text += "\n" + status;
-            }
+            displayedTurn = NativeDuel.TurnCaption;
+            var peer = agreement.Link;
+            string title = checkpoints == null ? "Race" : checkpoints.InCombat || agreement.Progressive
+                ? $"Duel {checkpoints.RoundNumber}" : "Checkpoint PvP";
+            string message;
+            if (checkpoints?.Stopped == true) message = checkpoints.Status;
+            else if (peer.Winner is ulong winner) message = winner == service.NetId ? "Race won" : "Race lost";
+            else if (interrupted) message = "Race interrupted";
+            else if (checkpoints?.InCombat == true && displayedTurn != null) message = displayedTurn;
+            else if (displayedStatus != null || agreement.Progressive) message = displayedStatus;
+            else message = peer.OpponentRevision == 0 ? "Opponent starting" :
+                $"{peer.OpponentCharacter}  {peer.OpponentHp}/{peer.OpponentMaxHp} HP\nAct {peer.OpponentAct+1} · Floor {peer.OpponentFloor} · {peer.OpponentStatus}";
+            hud.Display(title, checkpoints?.LivesDisplay, message);
         }
 
         private static void OnPeerLeft(ulong peer, NetErrorInfo info)
@@ -315,7 +305,7 @@ namespace SpireVersus.Integration
                 return;
             }
             service.Update();
-            if (progress != null && checkpoints != null && displayedStatus != checkpoints.Status) RefreshStatus();
+            if (hud != null && checkpoints != null && (displayedStatus != checkpoints.Status || displayedTurn != NativeDuel.TurnCaption)) RefreshStatus();
         }
 
         private static void RoomEntered()
@@ -372,7 +362,8 @@ namespace SpireVersus.Integration
                 agreement.Link.RaceEnded -= OnResult;
             }
             if (GodotObject.IsInstanceValid(overlay)) overlay.QueueFree();
-            progress = null;
+            hud = null;
+            displayedTurn = displayedStatus = null;
             overlay = null;
             interrupted = reportedEnd = false;
             if (run != null) RunManager.Instance.RoomEntered -= RoomEntered;

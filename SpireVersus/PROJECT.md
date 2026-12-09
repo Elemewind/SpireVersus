@@ -2,7 +2,11 @@
 
 Target v0.114.0 (a7b9a9c0), Windows x64, .NET 9. The public 1v1 scope is Standard Race, Blitz Race, Standard PvP, Blitz PvP and Progressive Duel. Quick Duel remains an internal regression fixture.
 
-See [Milestone 1 progress](../PROGRESS.md) for the startup fix, current verification results and live test checklist.
+The current build uses native two-player combat, acquired checkpoint builds and character-specific Progressive Duel decks. See [release progress](../PROGRESS.md) for 0.5.2 and [the device checklist](TESTING_CHECKLIST.md) for live verification.
+
+## Historical simulator milestones
+
+The table and investigation below describe the earlier checkpoint simulator and its regression fixtures.
 
 | Milestone | Status |
 | --- | --- |

@@ -1,10 +1,18 @@
 # Spire Versus progress
 
-## Next update — Progressive Duel card pools (December 9, 2026)
+## 0.5.2 experimental — Duel completion, character pools and HUD
 
-**Priority for deckbuilding.** Use each player's own character pool in Drafted, Constructed, Randomized and between-round card offers. A Silent player gets only Silent cards, regardless of the opponent's character. Drafted must offer **one pick from three cards** at each step. These changes are planned. The 0.5.1 build still uses mixed pools and two-card drafts.
+Built from the original checkout’s 0.5.1 commit `fbb6057` for STS2 v0.114.0 / a7b9a9c0. Both peers need the 0.5.2 package. Protocol 7 prevents a 0.5.1 peer from negotiating a match with the older round-completion behavior.
 
-**Deferred idea.** A configurable option could give the round winner a chance at a colorless card. Keep colorless cards out of the default offers.
+**Lethal Poison investigation.** In the Windows log, a player died at the start of their turn after Outbreak applied Poison. Enemy-turn start/end checksums then repeated into the thousands. In v0.114.0, the outer combat loop tests the turn state's `IsLive` flag independently of the win check's return value. Versus previously deferred the result while that loop was still live. `NativeDuel.CheckOutcome` now invokes the native turn state's `Cancel` once before scheduling the result. This stops the loop and releases pending turn waits. The exact audio source and the reported device crash still need live verification.
+
+**Progressive Duel.** Drafted, Constructed, Randomized and between-round add-card offers use each participant’s character pool. Drafted provides three choices per pick. Randomized retains the character’s basic Attack and Skill when available. The final targeted-card rule still applies. A configurable colorless reward for the winner remains a deferred feature.
+
+**HUD and skins.** The top-right match panel shows the duel number, numerical lives and whose turn it is. It uses the active native participant, including on extra turns. Starter fight has a single-fight caption and turn indicator. Opponent visuals are mirrored once at the visual parent so replacement bodies and animation layers inherit the facing. The laptop log identifies STS2 Skin Manager and KoboldSilent assets. Their live appearance still needs checking on each device.
+
+**Automated verification.** The default regression runner passed DuelRules, RaceLink, QuickDuel and startup on the game’s .NET 9.0.7. Startup verified 52 hooks and the simulated LAN handshake. The new fixtures checked an active nonlethal turn, either player dying, simultaneous death, cancellation of the pending enemy-turn signal, one result on repeated checks, both turn labels, character-specific reward options and a mirrored authored transform. NativeEffects was compiled only under the existing isolation requirement.
+
+See the [device checklist](SpireVersus/TESTING_CHECKLIST.md) for the muted Poison test, deck offers, HUD and skin checks.
 
 ## 0.5.1 experimental — Native PvP with acquired and constructed decks
 

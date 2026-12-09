@@ -9,7 +9,6 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Factories;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
-using MegaCrit.Sts2.Core.Models.CardPools;
 using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
@@ -58,15 +57,17 @@ namespace SpireVersus.Integration
             }
         }
 
-        private static IEnumerable<CardPoolModel> Pools() => ModelDb.AllCharacterCardPools
-            .Append(ModelDb.CardPool<ColorlessCardPool>())
-            .Where(p => p.GetType().Assembly == typeof(CardModel).Assembly);
+        private CardPoolModel Pool => player.Character.CardPool;
 
-        private static IEnumerable<CardModel> Catalog() => ModelDb.AllCardPools
-            .Where(p => p is not DeprecatedCardPool && p.GetType().Assembly == typeof(CardModel).Assembly)
-            .SelectMany(p => p.AllCards)
-            .Where(c => c.GetType().Assembly == typeof(CardModel).Assembly)
-            .DistinctBy(c => c.Id);
+        private static CardCreationOptions RewardOptions(CardPoolModel pool, bool needTarget)
+        {
+            var options = CardCreationOptions.ForNonCombatWithUniformOdds(new[] { pool },
+                card => !needTarget || card.TargetType == TargetType.AnyEnemy);
+            return options.WithFlags(options.Flags | CardCreationFlags.NoCardPoolModifications |
+                CardCreationFlags.NoCardModelModifications | CardCreationFlags.NoModifyHooks);
+        }
+
+        internal const int DraftOfferSize = 3;
 
         private async Task<CardModel> Grid(IReadOnlyList<CardModel> cards, bool upgrade)
         {
@@ -80,10 +81,11 @@ namespace SpireVersus.Integration
 
         private async Task<CardModel> Offer(int count, bool attackOnly = false)
         {
-            var options = CardCreationOptions.ForNonCombatWithUniformOdds(Pools(),
-                c => !attackOnly || c.TargetType == TargetType.AnyEnemy);
+            var pool = Pool;
+            var options = RewardOptions(pool, attackOnly);
             var cards = CardFactory.CreateForReward(player, count, options).Select(r => r.Card).ToArray();
-            if (cards.Length == 0) throw new InvalidOperationException("Empty native card reward.");
+            if (cards.Length != count || cards.Any(c => !pool.AllCards.Any(allowed => allowed.Id.Equals(c.Id))))
+                throw new InvalidOperationException($"Expected {count} cards from {pool.Id} for {player.Character.Id}.");
             if (count == 1) return cards.Single();
             var selected = await NChooseACardSelectionScreen.ShowScreen(cards, false).CardsSelected();
             if (closed) throw new OperationCanceledException();
@@ -99,7 +101,7 @@ namespace SpireVersus.Integration
         internal async Task Prepare(DuelPreparation mode)
         {
             if (mode == DuelPreparation.ChooseInLobby)
-                mode = (DuelPreparation)(1 + await Choose("Prepare your deck", "Drafted", "Constructed", "Randomized"));
+                mode = (DuelPreparation)(1 + await Choose("Your character’s cards · Draft 1 of 3, build freely, or roll a deck", "Drafted", "Constructed", "Randomized"));
             if (closed) return;
             var starters = player.Deck.Cards.ToList();
             player.Deck.Clear(true);
@@ -108,7 +110,7 @@ namespace SpireVersus.Integration
             {
                 foreach (var type in new[] { CardType.Attack, CardType.Skill })
                 {
-                    var basic = starters.FirstOrDefault(c => c.Type == type && c.Rarity == CardRarity.Basic);
+                    var basic = starters.FirstOrDefault(c => c.Type == type && c.Rarity == CardRarity.Basic && Pool.AllCards.Any(a => a.Id.Equals(c.Id)));
                     if (basic != null) Add(basic);
                 }
             }
@@ -119,14 +121,14 @@ namespace SpireVersus.Integration
                 bool needAttack = index == 7 && !player.Deck.Cards.Any(c => c.TargetType == TargetType.AnyEnemy);
                 if (mode == DuelPreparation.Constructed)
                 {
-                    var choices = Catalog().Where(c => !needAttack || c.TargetType == TargetType.AnyEnemy)
+                    var choices = Pool.AllCards.DistinctBy(c => c.Id).Where(c => !needAttack || c.TargetType == TargetType.AnyEnemy)
                         .OrderBy(c => c.Pool.Id.Entry, StringComparer.Ordinal).ThenBy(c => c.Title)
                         .Select(c => c.ToMutable()).ToArray();
                     foreach (var card in choices) card.Owner = player;
                     var selected = await Grid(choices, false);
                     Add(((RunState)player.RunState).CreateCard(selected.CanonicalInstance, player));
                 }
-                else Add(await Offer(mode == DuelPreparation.Drafted ? 2 : 1, needAttack));
+                else Add(await Offer(mode == DuelPreparation.Drafted ? DraftOfferSize : 1, needAttack));
             }
             int pick = mode == DuelPreparation.Randomized ? random.Next(2) : await Choose("Choose a relic", "Vajra", "Anchor");
             if (closed) return;

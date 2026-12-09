@@ -1,19 +1,17 @@
-# Native PvP gameplay test for 0.5.1
+# Native PvP gameplay test for 0.5.2
 
 > **Audio warning.** Both devices reportedly produced extremely loud repeating audio around a Poison death. The laptop lagged and crashed while the phone kept running. The cause is unknown. Mute system audio on both devices before investigating. Avoid headphones.
 
-## Next update only — character pools
-
-These checks apply once the pool changes are implemented. Version 0.5.1 still uses mixed pools.
+## Character pools
 
 1. Choose Silent on one device and Ironclad on the other. In Drafted, verify each player sees three cards from their own pool on every pick, including the eighth, and takes exactly one.
 2. Repeat in Constructed and Randomized. Check the catalog and generated decks for other characters' cards or colorless cards. Swap characters between devices and repeat.
 3. After a round where both players survive, check that each player's three add-card choices come from their own pool, including the winner's. Verify the upgrade option still works when available.
 
-## General gameplay for 0.5.1
+## General gameplay for 0.5.2
 
 1. Install the same build on Windows and Android. Host **Progressive Duel → Constructed → LAN / Direct IP → Create Lobby**. Join the displayed IPv4 address on UDP 33771. Ready both players and choose Constructed on the guest.
-2. Pick eight cards each. Include a basic attack, Block, a power, a card with a choice and a card outside your character's normal pool. Pick a relic. Confirm both players reach the native combat room and see their own hand.
+2. Pick eight cards each. Include a basic attack, Block, a power, a card with a choice and a card that generates another card. Pick a relic. Confirm both players reach the native combat room and see their own hand.
 3. Check immediate damage, Block, active player, energy, draw, discard, generated cards and powers on both devices. Try an extra turn and a reshuffle. Record card names and character combinations for any failures.
 4. Finish a round. Confirm one life is lost, the next starter alternates and each player can add or upgrade a card. Look for the chosen reward in the next combat. Play to elimination and return to the menu. Repeat with Drafted and Randomized.
 5. Try Standard PvP and Blitz PvP. Arrive at different times. Compare the acquired deck, upgrades, relics and potions at the checkpoint. Verify scaled duel HP, original PvE HP and inventory on return, next act entry and final rematches.
@@ -22,12 +20,12 @@ These checks apply once the pool changes are implemented. Version 0.5.1 still us
 ## Audio loop and crash retest
 
 1. Review existing logs first. If a controlled retest is needed, mute both devices and use the reported scenario of Player 2 (the Silent) applying Poison that kills Player 1 on a tick. Record the mode, host device, card, Poison stacks, remaining HP and active player.
-2. Check whether both peers resolve the death once, agree on the result and reach the next round or match end. Record any freeze or crash on either device. Save both logs before restarting.
+2. Check whether both peers resolve the death once, agree on the result and reach the next round or match end. Check the Windows log for a sustained sequence of enemy turn start/end checksums after death. Record any freeze or crash on either device. Save both logs before restarting.
 3. Compare with a nonlethal Poison tick and a direct-damage kill. Record how many runs crash out of the attempts for each scenario. Keep audio muted. A muted run alone cannot verify an audio fix.
 
 ## UI and skin compatibility
 
-Record any unclear or overlapping PvP controls with a screenshot and window size. For a custom skin, record its name and version. Compare both players' views with the default skin and check facing direction during idle and attack animations.
+Check the top-right HUD on both devices during a turn change, a bonus turn, round end and a checkpoint return. Verify opposite turn labels, numeric lives, readable text and taps passing through the panel. Include Starter fight. Record any unclear or overlapping controls with a screenshot and window size. For a custom skin, record its name and version. Compare both players' views with the default skin and check facing direction during idle and attack animations.
 
 ## Existing mode regression checks
 
