@@ -24,7 +24,7 @@ function Endpoint([ulong]$id, $role, [switch]$Arena) {
         switch ($method.Name) {
             get_Type { return $record.Role }
             get_NetId { return $record.Id }
-            get_IsConnected { return $true }
+            get_IsConnected { return !$record.Disconnected }
             { $_.StartsWith('add_') } { $record.Subscriptions++ }
             { $_.StartsWith('remove_') } { $record.Subscriptions-- }
             RegisterMessageHandler { $record.Handlers[$method.GetGenericArguments()[0].Name] = $parameters[0] }

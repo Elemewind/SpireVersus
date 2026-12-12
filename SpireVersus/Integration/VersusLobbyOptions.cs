@@ -1,4 +1,5 @@
 using MegaCrit.Sts2.Core.Runs;
+using SpireVersus.Network;
 
 namespace SpireVersus.Integration
 {
@@ -11,10 +12,10 @@ namespace SpireVersus.Integration
     {
         public bool HasDuel => Checkpoints || Progressive;
 
-        public string LobbySummary(bool lan, byte hpMultiplier, string hostAddress)
+        public string LobbySummary(bool lan, byte hpMultiplier, string hostAddress, int startingLives = 3)
         {
             var connection = lan ? "LAN" : "Steam";
-            var settings = HasDuel ? $" · 3 Lives · {hpMultiplier}× HP" : "";
+            var settings = HasDuel ? $" · {startingLives} {(startingLives == 1 ? "Life" : "Lives")} · {hpMultiplier}× HP" : "";
             var endpoint = lan && !string.IsNullOrWhiteSpace(hostAddress) ? $"\n{hostAddress}" : "";
             return $"{Title}\n{connection}{settings}{endpoint}";
         }
@@ -28,13 +29,13 @@ namespace SpireVersus.Integration
                 "Race through separate runs using native Blitz progression and the same seed. Finish first or outlast your opponent. There are no direct PvP fights.",
                 VersusArt.BlitzRace, GameMode.Blitz),
             new("Standard PvP", "Climb the Spire and battle your opponent at act checkpoints.",
-                "Build your own deck through a Standard run, then duel at act checkpoints using your full cards, relics and potions. Both players start with three lives and lose one per PvP defeat. PvE defeat ends the match. The final showdown lasts until elimination.",
+                "Build your own deck through a Standard run, then duel with your full build at the selected acts. Each decisive duel costs the loser one life. PvE defeat ends the match.",
                 VersusArt.StandardPvp, GameMode.Standard, Checkpoints: true),
             new("Blitz PvP", "Experience checkpoint-based PvP with Blitz progression.",
-                "Progress through native Blitz and duel with your full deck, relics and potions at act checkpoints. Both players start with three lives and lose one per PvP defeat. PvE defeat ends the match. The final showdown lasts until elimination.",
+                "Progress through native Blitz and duel with your full build at the selected acts. Each decisive duel costs the loser one life. PvE defeat ends the match.",
                 VersusArt.BlitzPvp, GameMode.Blitz, Checkpoints: true),
             new("Progressive Duel", "Fight successive duels and strengthen your deck between rounds.",
-                "Skip the map. Prepare an eight-card deck and a starting relic, then duel until one player loses all three lives. Add or upgrade a card after each round that both players survive.",
+                "Skip the map. Prepare an eight-card deck and a starting relic, then duel until one player runs out of lives. Add or upgrade a card after each round that both players survive.",
                 VersusArt.ProgressiveDuel, GameMode.Standard, Progressive: true)
         };
 
@@ -43,16 +44,21 @@ namespace SpireVersus.Integration
     }
 
     internal sealed record VersusHostOptions(VersusMode Mode, VersusTransport Transport, byte HpMultiplier,
-        DuelPreparation Preparation, bool NativeDuel = false);
+        DuelPreparation Preparation, bool NativeDuel = false)
+    {
+        public MatchRules Rules { get; init; } = MatchRules.Default;
+    }
 
     internal sealed class VersusLobbyOptions
     {
         public VersusTransport Transport { get; set; }
         public byte HpMultiplier { get; set; } = 1;
+        public MatchRules Rules { get; set; } = MatchRules.Default;
         public DuelPreparation Preparation { get; set; }
         public VersusMode Mode { get; set; } = VersusMode.All[0];
 
         public VersusHostOptions ForHost() => new(Mode, Transport, Mode.HasDuel ? HpMultiplier : (byte)1,
-            Mode.Progressive ? Preparation : DuelPreparation.ChooseInLobby);
+            Mode.Progressive ? Preparation : DuelPreparation.ChooseInLobby)
+            { Rules = Mode.HasDuel ? Rules with { CheckpointMask = Mode.Checkpoints ? Rules.CheckpointMask : (byte)7 } : MatchRules.Default };
     }
 }

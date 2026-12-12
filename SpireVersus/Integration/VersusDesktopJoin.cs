@@ -1,64 +1,195 @@
 using System;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Transport.ENet;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Multiplayer;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 
 namespace SpireVersus.Integration
 {
     internal static class VersusDesktopJoin
     {
+        // v0.114.0's ENetClient keeps the connected Godot peer private. Read it only
+        // to display the actual remote endpoint, including when the launcher joined.
+        private static readonly FieldInfo Peer = typeof(ENetClient).GetField("_peer",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+
+        internal static string HostAddress(INetGameService net)
+        {
+            if (net is not INetClientGameService client || !net.IsConnected ||
+                client.NetClient is not ENetClient transport ||
+                Peer?.GetValue(transport) is not ENetPacketPeer peer || !GodotObject.IsInstanceValid(peer) ||
+                peer.GetState() != ENetPacketPeer.PeerState.Connected)
+                return null;
+
+            if (!IPAddress.TryParse(peer.GetRemoteAddress(), out var ip)) return null;
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            int port = peer.GetRemotePort();
+            return ip.AddressFamily == AddressFamily.InterNetwork && port is > 0 and <= 65535
+                ? $"{ip}:{port}" : null;
+        }
+
+        internal static bool TryAddress(string value, out string address)
+        {
+            address = null;
+            string input = value?.Trim();
+            if (string.IsNullOrEmpty(input)) return false;
+            var parts = input.Split(':');
+            if (parts.Length > 2 || (parts.Length == 2 && parts[1] != VersusLanHost.Port.ToString(CultureInfo.InvariantCulture)))
+                return false;
+            var octets = parts[0].Split('.');
+            if (octets.Length != 4) return false;
+            var bytes = new byte[4];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (octets[i].Length is < 1 or > 3 ||
+                    !byte.TryParse(octets[i], NumberStyles.None, CultureInfo.InvariantCulture, out bytes[i]))
+                    return false;
+            }
+            address = new IPAddress(bytes).ToString();
+            return true;
+        }
+
         internal static void AddControls(NJoinFriendScreen __instance)
         {
-            // The mobile launcher already supplies its own Direct IP screen.
             if (!OperatingSystem.IsWindows() || __instance.HasNode("SpireVersusDirectJoin")) return;
 
-            var panel = VersusUi.InfoPanel(12);
-            panel.Name = "SpireVersusDirectJoin";
-            __instance.AddChild(panel);
-            __instance.MoveChild(panel, __instance.GetNode<Control>("LoadingOverlay").GetIndex());
-            panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom);
-            panel.OffsetLeft = -414; panel.OffsetRight = 414;
-            panel.OffsetTop = -162; panel.OffsetBottom = -66;
-
-            var row = new HBoxContainer();
-            row.AddThemeConstantOverride("separation", 12);
-            panel.AddChild(row);
-            var address = new LineEdit
-            {
-                PlaceholderText = $"Host IPv4 · UDP {VersusLanHost.Port}",
-                TooltipText = "Enter the IPv4 address shown in the host's LAN lobby.",
-                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
-            };
-            row.AddChild(address);
+            var loading = __instance.GetNode<Control>("LoadingOverlay");
+            var refresh = __instance.GetNode<Control>("RefreshButton");
+            NGenericPopup dialog = null;
             bool joining = false;
-            NPopupYesNoButton join = null;
-            async Task Join()
+            string lastAddress = "";
+            NPopupYesNoButton direct = null;
+            bool Available() => GodotObject.IsInstanceValid(__instance) && __instance.IsVisibleInTree() &&
+                !loading.Visible && !joining;
+
+            void Dismiss()
             {
-                if (joining) return;
-                if (!IPAddress.TryParse(address.Text.Trim(), out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+                if (GodotObject.IsInstanceValid(dialog)) NModalContainer.Instance?.ClearIfOpen(dialog);
+            }
+
+            void ShowError(string message)
+            {
+                if (!Available() || NModalContainer.Instance?.OpenModal != null) return;
+                NModalContainer.Instance?.Add(NErrorPopup.Create("Join by IP", message, false));
+            }
+
+            void Open()
+            {
+                var modals = NModalContainer.Instance;
+                if (!Available() || modals == null || modals.OpenModal != null) return;
+                var opened = NGenericPopup.Create();
+                dialog = opened;
+                opened.TreeExited += () =>
                 {
-                    NModalContainer.Instance.Add(NErrorPopup.Create("Join by IP", "Enter the host's IPv4 address.", false));
-                    return;
+                    if (dialog != opened) return;
+                    dialog = null;
+                    if (Available() && GodotObject.IsInstanceValid(direct) && direct.IsVisibleInTree() &&
+                        direct.GetFocusModeWithOverride() != Control.FocusModeEnum.None && modals.OpenModal == null)
+                        direct.GrabFocus();
+                };
+                void Build()
+                {
+                    var panel = opened.GetNode<NVerticalPopup>("VerticalPopup");
+                    panel.SetText("Join by IP", "");
+                    panel.GetNode<Control>("Description").Hide();
+                    var fields = VersusUi.Column(12);
+                    panel.AddChild(fields);
+                    fields.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.Center);
+                    fields.OffsetLeft = -196;
+                    fields.OffsetRight = 196;
+                    fields.OffsetTop = -87;
+                    fields.AddChild(VersusUi.Text("Host IPv4 address", 24));
+                    var address = new LineEdit { PlaceholderText = "192.168.1.10", Text = lastAddress,
+                        MaxLength = 64, CustomMinimumSize = new Vector2(0, 52), SelectAllOnFocus = true };
+                    address.AddThemeFontOverride("font", GD.Load<Font>("res://themes/kreon_regular_shared.tres"));
+                    address.AddThemeFontSizeOverride("font_size", 24);
+                    fields.AddChild(address);
+                    fields.AddChild(VersusUi.Text($"UDP port {VersusLanHost.Port}", 22));
+                    panel.NoButton.SetText("Cancel");
+                    panel.NoButton.IsYes = false;
+                    panel.NoButton.Released += sender => Dismiss();
+                    panel.YesButton.DisconnectHotkeys();
+                    panel.YesButton.SetText("Connect");
+
+                    void Submit()
+                    {
+                        if (!Available() || modals.OpenModal != opened || opened.IsQueuedForDeletion()) return;
+                        lastAddress = address.Text;
+                        if (TryAddress(lastAddress, out var ip)) { _ = Connect(ip); return; }
+                        Dismiss();
+                        Callable.From(() => ShowError($"Enter a dotted IPv4 address. Port {VersusLanHost.Port} is optional."))
+                            .CallDeferred();
+                    }
+                    address.TextSubmitted += input => Submit();
+                    panel.YesButton.Released += sender => Submit();
+                    address.FocusNeighborBottom = address.GetPathTo(panel.YesButton);
+                    panel.YesButton.FocusNeighborTop = panel.YesButton.GetPathTo(address);
+                    panel.NoButton.FocusNeighborTop = panel.NoButton.GetPathTo(address);
+                    Callable.From(() =>
+                    {
+                        if (GodotObject.IsInstanceValid(address) && address.IsInsideTree() && modals.OpenModal == opened)
+                            address.GrabFocus();
+                    }).CallDeferred();
                 }
+                opened.Ready += Build;
+                modals.Add(opened);
+            }
+
+            async Task Connect(string ip)
+            {
+                if (!Available()) return;
                 joining = true;
-                join.SetEnabled(false);
-                try { await __instance.JoinGameAsync(VersusLanHost.Client(ip.ToString())); }
+                lastAddress = ip;
+                direct.SetEnabled(false);
+                try
+                {
+                    // Native JoinGameAsync owns loading, transport errors and cancellation
+                    // on leaving the screen. Release the dialog before that flow begins.
+                    Dismiss();
+                    await __instance.JoinGameAsync(VersusLanHost.Client(ip));
+                }
+                catch (OperationCanceledException) { }
                 catch (Exception error)
                 {
-                    GD.PushError($"[Spire Versus] Direct IP join failed: {error}");
-                    NModalContainer.Instance.Add(NErrorPopup.Create("Join by IP", "The LAN connection could not be started.", false));
+                    GD.PushError($"[Spire Versus] LAN join failed: {error}");
+                    if (GodotObject.IsInstanceValid(__instance) && __instance.IsVisibleInTree() &&
+                        NModalContainer.Instance?.OpenModal == null)
+                        NModalContainer.Instance?.Add(NErrorPopup.Create("Join by IP",
+                            $"Could not connect to {ip} on UDP {VersusLanHost.Port}.", false));
                 }
                 finally
                 {
                     joining = false;
-                    if (GodotObject.IsInstanceValid(join)) join.SetEnabled(true);
+                    if (GodotObject.IsInstanceValid(direct)) direct.SetEnabled(true);
                 }
             }
-            join = VersusUi.Action(row, "Join by IP", () => _ = Join());
-            address.TextSubmitted += text => { _ = Join(); };
+
+            direct = VersusUi.Action(__instance, "Direct IP", Open);
+            direct.Name = "SpireVersusDirectJoin";
+            __instance.MoveChild(direct, loading.GetIndex());
+            // JoinFriendSubmenu has Refresh below the roster and Back at bottom left.
+            // Follow the native footer's anchors. Preserve the friend-list container.
+            direct.AnchorLeft = direct.AnchorRight = refresh.AnchorRight;
+            direct.AnchorTop = direct.AnchorBottom = refresh.AnchorTop;
+            direct.OffsetLeft = refresh.OffsetRight + 22;
+            direct.OffsetRight = direct.OffsetLeft + 180;
+            direct.OffsetTop = refresh.OffsetTop + 3;
+            direct.OffsetBottom = direct.OffsetTop + 72;
+            direct.FocusNeighborLeft = direct.GetPathTo(refresh);
+            refresh.FocusNeighborRight = refresh.GetPathTo(direct);
+            __instance.VisibilityChanged += () =>
+            {
+                if (!__instance.IsVisibleInTree()) Dismiss();
+            };
+            __instance.TreeExiting += Dismiss;
         }
     }
+
 }

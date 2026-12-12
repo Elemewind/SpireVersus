@@ -20,7 +20,13 @@ $project = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('SpireVersu
 $out = New-Item -ItemType Directory "$PSScriptRoot/artifacts" -Force
 $stream = [IO.MemoryStream]::new()
 try {
-    $result = $project.Emit($stream)
+    $assets = [Collections.Generic.List[Microsoft.CodeAnalysis.ResourceDescription]]::new()
+    foreach ($slot in 'Multiplayer','StandardRace','BlitzRace','StandardPvp','BlitzPvp','ProgressiveDuel') {
+        $file = (Resolve-Path "$PSScriptRoot/Artwork/$slot.png").Path
+        $provider = { [IO.File]::OpenRead($file) }.GetNewClosure()
+        $assets.Add([Microsoft.CodeAnalysis.ResourceDescription]::new("SpireVersus.Artwork.$slot.png",$provider,$true))
+    }
+    $result = $project.Emit($stream, $null, $null, $null, $assets)
     if (!$result.Success) { throw ($result.Diagnostics -join [Environment]::NewLine) }
     [IO.File]::WriteAllBytes((Join-Path $out.FullName 'SpireVersus.dll'), $stream.ToArray())
 } finally { $stream.Dispose() }

@@ -1,4 +1,36 @@
-# Native PvP gameplay test for 0.5.2
+# Native PvP gameplay test for 0.6.0
+
+## Release acceptance on two devices
+
+1. On Steam, then Windows-to-Android LAN, host one life with only Act 3 selected. Verify native progression through Acts 1 and 2, the same rules on both devices, and the correct winner after one decisive duel. Repeat with five lives and Acts 1 and 2 selected. At Act 2 the final series should continue until elimination, with scores and character names matching both perspectives.
+2. Check remote cursors in the lobby, independent exploration, preparation, active duel, and resumed map. Keep the pointer stationary during one transition. Check for ghost cursors after a second match and confirm normal cursors in vanilla co-op.
+3. Try each modifier separately, then together. Use a timed turn with a mandatory card choice still open at expiry. Confirm both peers display the same active seat, the choice can finish, and exactly one end-turn action resolves. Test extra energy on consecutive and bonus turns, manual potions and Fairy in a Bottle inside and outside PvP.
+4. Win, lose and draw. Accept rematch in either order and simultaneously. Change both characters, check fresh decks, scores and lives, and play a second rematch. Repeat with one player declining or disconnecting during the vote and during lobby handoff. Starter fight and interrupted matches should offer menu return only.
+5. Save two named configurations, overwrite, rename and delete one. Switch modes, restart the game and reload the other. Confirm settings remain editable, the opponent still chooses their own deck preparation, and a fresh installation starts on Steam.
+6. Repeat the original Windows Direct IP failure/retry and Android connection checks below. Test basic gameplay and the mod UI at phone resolution.
+
+## Stability retest
+
+- Play through two checkpoint transitions on Steam and LAN. Hover a creature as the duel ends, then resume progression. Check both logs for local-player lookup errors and late map drawing messages. Repeat with both host and guest turns.
+- Leave the other player in preparation for over 90 seconds and then finish normally. Disconnect during preparation and during result confirmation. Confirm each peer can leave the match and start another one.
+- Select preparation and round rewards with mouse, controller and touchscreen. Check initial focus, cancel/back behavior and the log for focus warnings.
+- Attempt a manual potion on both turns, including a targeted potion. Exercise a repeatable zero-cost combination, voluntarily end turn, and confirm the other player can act with matching HP, Block and hand state. Check lethal Poison with the audio precaution below.
+- Complete and abandon consecutive matches, then enter vanilla single-player and multiplayer. Confirm normal map drawing, input, HUD and menu behavior.
+
+## 0.5.4 priority checks
+
+1. On Windows, open **Multiplayer → Join → Direct IP**. Submit a malformed address and dismiss the native error dialog. Reopen and cancel. Try an unreachable valid LAN address and wait for the native failure or timeout. Then connect to a real LAN host using its copied IPv4 endpoint. Check that Steam Refresh and friend joining still work.
+2. Play a race and a Progressive Duel. Check both seats for localized character names, correct winner highlighting, race status and floors or rounds won and lives, and the locally observed match time. Test a disconnect during preparation. Use **Return to Main Menu** and start another match.
+3. Compare Drafted, Constructed, Randomized and between-round rewards on both peers. Cards marked multiplayer-only must stay out of every preparation and reward pool. Check that ordinary cards and the final enemy-targeting offer still work.
+4. Join from Android using the launcher's existing LAN screen. Check HUD and results at mobile scale, including touch on the return button.
+
+## GUI refinement
+
+1. Open **Multiplayer → Spire Versus**. Check the map painting on the entry and the tower, lightning stairs, crossed blades, lightning blades and forge in mode order. Confirm each configuration page uses its mode’s painting.
+2. On Windows open **Multiplayer → Join → Direct IP**. Check invalid addresses, a pasted address with port 33771, Enter, Cancel, a failed connection, a successful connection and a second attempt. Confirm the Steam list and Refresh still work. Use the launcher's built-in join screen on Android.
+3. During both race modes, check the top-right opponent portrait, health, activity, act and floor. In checkpoint modes, verify lives appear and the HUD leaves the native combat health bars clear. In Progressive Duel, check preparation, opponent readiness, turn state and lives. Confirm the details toggle starts collapsed and the LAN address copies correctly. Use a small window and a touchscreen.
+4. Finish duels and a race, then disconnect during preparation and during combat. Verify that notices appear once, an interrupted match shows one dialog, and **Return to Main Menu** returns to the native menu. Start a second match.
+5. Test deck preparation, starting relic selection and round upgrades with just Spire Versus and required launcher components. Compare with optional mods enabled only after the clean run. The existing desktop playtest log shows repeated exceptions in TheFoolQOL’s card and power UI hooks.
 
 > **Audio warning.** Both devices reportedly produced extremely loud repeating audio around a Poison death. The laptop lagged and crashed while the phone kept running. The cause is unknown. Mute system audio on both devices before investigating. Avoid headphones.
 
@@ -8,7 +40,7 @@
 2. Repeat in Constructed and Randomized. Check the catalog and generated decks for other characters' cards or colorless cards. Swap characters between devices and repeat.
 3. After a round where both players survive, check that each player's three add-card choices come from their own pool, including the winner's. Verify the upgrade option still works when available.
 
-## General gameplay for 0.5.2
+## General gameplay
 
 1. Install the same build on Windows and Android. Host **Progressive Duel → Constructed → LAN / Direct IP → Create Lobby**. Join the displayed IPv4 address on UDP 33771. Ready both players and choose Constructed on the guest.
 2. Pick eight cards each. Include a basic attack, Block, a power, a card with a choice and a card that generates another card. Pick a relic. Confirm both players reach the native combat room and see their own hand.
@@ -34,6 +66,6 @@ Check the top-right HUD on both devices during a turn change, a bonus turn, roun
 3. **LAN listener and lobby.** Select **LAN / Direct IP**, go Back to the cards, and choose Blitz Race. Confirm the connection selection carried over and select **Create Lobby**. Verify there is only a small text caption, with the join address and no Steam Invite button. Check that the native artwork, header, roster and ready controls are unchanged. Confirm `Get-NetUDPEndpoint -LocalPort 33771` reports the socket, then back out and check it closes. A busy port should show an error and stay on configuration.
 4. **Windows to Android.** Use **Create Lobby** for a race. Check player count, same-seed embark, and progress on both HUDs. Verify Standard and Blitz both avoid the disposed lobby exception.
 5. **Progressive Duel.** Choose a starting preparation in the host's setup screen. Confirm it applies to the host while the guest gets their own preparation choice.
-6. **Guest routes.** For a Steam lobby, check that the native Invite control and the guest's friend list still work. For Windows LAN, guest joins from **Multiplayer → Join → Join by IP**. Android guests use the launcher's standard Join flow. Confirm neither guest has to choose the host's mode.
+6. **Guest routes.** For a Steam lobby, check that the native Invite control and the guest's friend list still work. For Windows LAN, guest joins from **Multiplayer → Join → Direct IP**. Android guests use the launcher's standard Join flow. Confirm neither guest has to choose the host's mode.
 
 Report the mode, whether the host or guest was affected, what each screen showed, and the first relevant error or log excerpt. Graphical and live multiplayer tests are pending.

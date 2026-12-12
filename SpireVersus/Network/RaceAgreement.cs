@@ -10,7 +10,8 @@ namespace SpireVersus.Network
 
     public struct RaceLobbyMessage : INetMessage
     {
-        public byte Protocol, HpMultiplier;
+        public byte Protocol, HpMultiplier, Preparation;
+        public MatchRules Rules;
         public ulong Session;
         public LobbyStep Step;
         public bool Checkpoints, Progressive, NativeDuel;
@@ -24,13 +25,21 @@ namespace SpireVersus.Network
             w.WriteULong(Session);
             w.WriteByte((byte)Step); w.WriteBool(Checkpoints); w.WriteBool(Progressive); w.WriteByte(HpMultiplier);
             w.WriteBool(NativeDuel);
+            w.WriteByte(Preparation);
+            w.WriteByte(Rules.StartingLives); w.WriteByte(Rules.CheckpointMask);
+            w.WriteBool(Rules.NoPotions); w.WriteByte(Rules.ExtraEnergy); w.WriteByte(Rules.TurnSeconds);
+            w.WriteByte(0xA8); // A truncated config cannot decode as a default-disabled modifier.
         }
         public void Deserialize(PacketReader r)
         {
             Protocol = r.ReadByte();
+            if (Protocol != ProgressMessage.CurrentProtocol) return;
             Session = r.ReadULong();
             Step = (LobbyStep)r.ReadByte(); Checkpoints = r.ReadBool(); Progressive = r.ReadBool(); HpMultiplier = r.ReadByte();
             NativeDuel = r.ReadBool();
+            Preparation = r.ReadByte();
+            Rules = new MatchRules(r.ReadByte(), r.ReadByte(), r.ReadBool(), r.ReadByte(), r.ReadByte());
+            if (r.ReadByte() != 0xA8) Rules = null;
         }
     }
 
@@ -47,17 +56,26 @@ namespace SpireVersus.Network
         public bool Progressive { get; private set; }
         public bool NativeDuel { get; private set; }
         public byte HpMultiplier { get; private set; }
+        public byte Preparation { get; private set; }
+        public MatchRules Rules { get; private set; }
+        public string Error { get; private set; }
         private bool offered;
         private bool disposed;
         public RaceLink Link { get; private set; }
         public bool Ready { get; private set; }
         public event Action Agreed;
 
-        public RaceAgreement(INetGameService service, ulong peer, ulong hostSession, bool checkpoints = false, bool progressive = false, byte hpMultiplier = 1, bool nativeDuel = false)
+        public RaceAgreement(INetGameService service, ulong peer, ulong hostSession, bool checkpoints = false,
+            bool progressive = false, byte hpMultiplier = 1, bool nativeDuel = false, MatchRules rules = null, byte preparation = 0)
         {
             this.service = service ?? throw new ArgumentNullException(nameof(service));
             if (!Combat.PvpHealth.Valid(hpMultiplier)) throw new ArgumentOutOfRangeException(nameof(hpMultiplier));
             HpMultiplier = checkpoints || progressive ? hpMultiplier : (byte)1;
+            Rules = rules ?? MatchRules.Default;
+            if (!Rules.IsValid(checkpoints, progressive, nativeDuel) || preparation > 3 ||
+                (preparation != 0 && (!progressive || nativeDuel)))
+                throw new ArgumentException("Invalid Versus match rules.");
+            Preparation = preparation;
             Checkpoints = checkpoints;
             Progressive = progressive;
             if (nativeDuel && (!progressive || checkpoints || hpMultiplier != 1))
@@ -85,11 +103,24 @@ namespace SpireVersus.Network
         private void Send(LobbyStep step, ulong id) =>
             service.SendMessage(new RaceLobbyMessage { Protocol = ProgressMessage.CurrentProtocol,
                 Session = id, Step = step, Checkpoints = Checkpoints, Progressive = Progressive,
-                NativeDuel = NativeDuel, HpMultiplier = HpMultiplier }, peer);
+                NativeDuel = NativeDuel, HpMultiplier = HpMultiplier, Rules = Rules, Preparation = Preparation }, peer);
 
         private void Receive(RaceLobbyMessage m, ulong sender)
         {
-            if (disposed || sender != peer || m.Protocol != ProgressMessage.CurrentProtocol) return;
+            if (disposed || sender != peer || Ready) return;
+            if (m.Protocol != ProgressMessage.CurrentProtocol)
+            {
+                Error = "Versus version mismatch · Install the same mod on both devices";
+                return;
+            }
+            if (m.Rules == null || !m.Rules.IsValid(m.Checkpoints, m.Progressive, m.NativeDuel) ||
+                m.Preparation > 3 || (m.Preparation != 0 && (!m.Progressive || m.NativeDuel)))
+            {
+                Error = "Invalid Versus rules · Recreate the lobby";
+                return;
+            }
+            if (m.Step != LobbyStep.Listening && (host || session != 0) &&
+                (Rules != m.Rules || Preparation != m.Preparation)) return;
             if (m.NativeDuel && (!m.Progressive || m.Checkpoints || m.HpMultiplier != 1)) return;
             if (m.Step != LobbyStep.Listening && (host || session != 0) && m.NativeDuel != NativeDuel) return;
             if (!Combat.PvpHealth.Valid(m.HpMultiplier) || (!m.Checkpoints && !m.Progressive && m.HpMultiplier != 1)) return;
@@ -111,6 +142,8 @@ namespace SpireVersus.Network
             {
                 Checkpoints=m.Checkpoints; Progressive=m.Progressive; HpMultiplier = m.HpMultiplier;
                 NativeDuel = m.NativeDuel;
+                Rules = m.Rules;
+                Preparation = m.Preparation;
                 session = m.Session;
                 Link ??= new RaceLink(service, peer, session);
                 Send(LobbyStep.Accepted, session);
@@ -119,6 +152,7 @@ namespace SpireVersus.Network
                      (host ? offered && m.Step == LobbyStep.Accepted : m.Step == LobbyStep.Begin))
             {
                 if (host) Send(LobbyStep.Begin, session);
+                Error = null;
                 Ready = true;
                 Agreed?.Invoke();
             }

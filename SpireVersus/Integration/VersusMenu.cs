@@ -43,6 +43,30 @@ namespace SpireVersus.Integration
             };
         }
 
+        internal static void OpenRematchHost(VersusHostOptions options,
+            MegaCrit.Sts2.Core.Multiplayer.Game.INetGameService net, NSubmenuStack stack)
+        {
+            pending = options;
+            try
+            {
+                if (options.Mode.GameMode == GameMode.Blitz)
+                {
+                    var screen = stack.GetSubmenuType<MegaCrit.Sts2.Core.Nodes.Screens.Blitz.NBlitzScreen>();
+                    screen.InitializeMultiplayerAsHost(net, 2);
+                    stack.Push(screen);
+                    screen.Lobby.AdmitClientsConnectedBeforeLobbyExisted();
+                }
+                else
+                {
+                    var screen = stack.GetSubmenuType<MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect.NCharacterSelectScreen>();
+                    screen.InitializeMultiplayerAsHost(net, 2);
+                    stack.Push(screen);
+                    screen.Lobby.AdmitClientsConnectedBeforeLobbyExisted();
+                }
+            }
+            finally { pending = null; }
+        }
+
         internal static VersusHostOptions TakeHostOptions()
         {
             var options = pending;

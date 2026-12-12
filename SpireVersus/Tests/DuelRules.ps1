@@ -36,6 +36,32 @@ if (!$s.Ready(1,$true,$true) -or $s.Ready(1,$false,$false) -or !$s.Ready(1,$true
 if (!$s.Finish(1,1,0) -or !$s.BothReady -or !$s.Finish(1,2,0) -or $s.Winner -ne 0 -or $s.Finish(1,3,0)) { throw 'Final showdown' }
 'Passed checkpoint readiness, mismatched act rules, duplicate result rejection, alternating starts and final elimination.'
 
+foreach ($mask in 1..7) {
+    foreach ($lives in 1,3,10) {
+        $series = [SpireVersus.Combat.CheckpointSeries]::new($lives, 0, $mask)
+        $remaining = $lives
+        foreach ($act in 0..2) {
+            if (($mask -band (1 -shl $act)) -eq 0) {
+                if ($series.Includes($act)) { throw "Unexpected checkpoint for mask $mask" }
+                continue
+            }
+            $final = ($mask -shr ($act + 1)) -eq 0
+            if ($series.Act -ne $act -or $series.LastSelected($act) -ne $final -or
+                !$series.Ready($act,$final,$true) -or !$series.Ready($act,$final,$false)) { throw "Invalid schedule for mask $mask" }
+            do {
+                if (!$series.Finish($act,$series.Round,0)) { throw "Missing decisive result" }
+                $remaining--
+                if ($series.Lives(1) -ne $remaining -or $series.Lives(0) -ne $lives) { throw "Wrong lives" }
+            } while ($final -and $remaining -gt 0)
+            if ($remaining -eq 0) { break }
+        }
+        if ($series.Winner -ne 0) { throw "Missing elimination for mask $mask" }
+    }
+}
+if ([SpireVersus.Combat.CheckpointSeries]::Reachable(6,2) -ne 2 -or
+    [SpireVersus.Combat.CheckpointSeries]::Reachable(4,2) -ne 0) { throw "Unreachable acts included" }
+'Passed every checkpoint schedule for 1, 3 and 10 starting lives and truncated run structures.'
+
 # A played power leaves circulation while another card can still be redrawn.
 $deckType = [SpireVersus.Combat.QuickDuel].Assembly.GetType('SpireVersus.Combat.DuelDeck')
 $deck = [Activator]::CreateInstance($deckType, @([Random]::new(17), $null, 0, $null))

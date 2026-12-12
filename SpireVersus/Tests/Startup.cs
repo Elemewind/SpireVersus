@@ -54,6 +54,12 @@ internal static class StartupTest
 
         foreach (var (type, target, patch, prefix) in new (Type, string, string, bool)[]
         {
+            (typeof(MegaCrit.Sts2.Core.Nodes.Multiplayer.NRemoteMouseCursorContainer), "UpdateCursorVisibility", "CursorVisibility", false),
+            (typeof(MegaCrit.Sts2.Core.Nodes.Multiplayer.NRemoteMouseCursorContainer), "AddCursor", "CursorVisibility", false),
+            (typeof(PotionModel), "EnqueueManualUse", "AllowManualPotion", true),
+            (typeof(MegaCrit.Sts2.Core.Models.Potions.FairyInABottle), "ShouldDie", "FairyDeath", false),
+            (typeof(PlayerCombatState), "ResetEnergy", "BonusEnergy", false),
+            (typeof(PlayerCombatState), "AddMaxEnergyToCurrent", "BonusEnergy", false),
             (typeof(RunManager), "SetUpNewMultiplayer", "BindRun", true),
             (typeof(RunManager), "CreateRoom", "CreateArena", true),
             (typeof(RunManager), "RemotePlayerDisconnected", "PeerLeft", false),
@@ -193,7 +199,7 @@ internal static class StartupTest
             var art = (string)resourcePath.Invoke(null, new[] { Read(selected, "Art") });
             if (name != expected[i] || string.IsNullOrWhiteSpace(description) ||
                 string.IsNullOrWhiteSpace((string)Read(selected, "ShortDescription")) ||
-                !art.StartsWith("res://", StringComparison.Ordinal) || !artSlots.Add(art) ||
+                !assembly.GetManifestResourceNames().Contains(art) || !artSlots.Add(art) ||
                 Read(selected, "GameMode").ToString() != (i is 1 or 3 ? "Blitz" : "Standard") ||
                 (bool)Read(selected, "Checkpoints") != (i is 2 or 3) || (bool)Read(selected, "Progressive") != (i == 4) ||
                 Read(snapshot, "Transport").ToString() != "Lan" || (byte)Read(snapshot, "HpMultiplier") != (i < 2 ? 1 : 3) ||
@@ -201,7 +207,7 @@ internal static class StartupTest
                 throw new InvalidOperationException($"Incorrect route or settings for {name}.");
 
             string Summary(bool lan, string address) => (string)mode.GetMethod("LobbySummary")
-                .Invoke(selected, new object[] { lan, (byte)3, address });
+                .Invoke(selected, new object[] { lan, (byte)3, address, 3 });
             string hostAddress = "192.0.2.1:33771";
             string summary = Summary(true, hostAddress);
             var settingsText = i < 2 ? "" : " · 3 Lives · 3× HP";
@@ -274,6 +280,15 @@ internal static class StartupTest
                         participants.Single() != players[seat] || !Accept(seat, players[seat].NetId) ||
                         Accept(1-seat, players[1-seat].NetId) || Accept(seat, players[1-seat].NetId))
                         throw new InvalidOperationException("Incorrect native actor or sender guard.");
+                    foreach (var owner in players)
+                    {
+                        var potion = Shell<UsePotionAction>();
+                        Set(potion, "<Player>k__BackingField", owner);
+                        foreach (var sender in players)
+                            if ((bool)hostAction.Invoke(null, new object[] { potion, sender.NetId }) !=
+                                (owner == players[seat] && owner == sender))
+                                throw new InvalidOperationException("Incorrect potion turn or owner.");
+                    }
                 }
             }
             var turnType = AccessTools.Field(type, "Turn").GetValue(null) as Type;
@@ -303,6 +318,35 @@ internal static class StartupTest
                     throw new Exception("Lethal check leaked a pending enemy turn or published duplicate results.");
             }
             Console.WriteLine("Passed native win checks for nonlethal, either player dying, and simultaneous death. Terminal checks canceled the enemy-turn wait before one result.");
+            var sessionFlag = AccessTools.Field(typeof(RaceController), "launching");
+            var cursor = AccessTools.Property(type, "HideCursors");
+            bool Hidden() => (bool)cursor.GetValue(null);
+            try
+            {
+                sessionFlag.SetValue(null, true);
+                Set(arena, "ended", true);
+                if (!Hidden()) throw new Exception("Cursor visible after shared combat.");
+                Set(arena, "ended", false);
+                if (Hidden()) throw new Exception("Cursor hidden during shared combat.");
+                Set(arena, "activeTurn", null);
+                if (!Hidden()) throw new Exception("Cursor visible during independent preparation.");
+            }
+            finally { sessionFlag.SetValue(null, false); }
+            if (Hidden()) throw new Exception("Cursor gate leaked into vanilla.");
+            Set(arena, "rules", new SpireVersus.Network.MatchRules(5, 6, true, 2, 60));
+            Set(arena, "actor", players[0]);
+            var blockedPotion = Shell<UsePotionAction>();
+            Set(blockedPotion, "<Player>k__BackingField", players[0]);
+            if ((bool)hostAction.Invoke(null, new object[] { blockedPotion, players[0].NetId }))
+                throw new Exception("Configured potion ban was bypassed by an owned action.");
+            var playerState = Shell<PlayerCombatState>();
+            Set(playerState, "_player", players[0]);
+            var energy = AccessTools.Method(type, "BonusEnergy");
+            energy.Invoke(null, new object[] {playerState, players[1]});
+            if (playerState.Energy != 0) throw new Exception("Energy granted to wrong seat.");
+            energy.Invoke(null, new object[] {playerState, players[0]});
+            energy.Invoke(null, new object[] {playerState, players[0]});
+            if (playerState.Energy != 2) throw new Exception("Turn bonus was skipped or duplicated.");
             Set(arena, "ended", true);
             if (Accept(1, 12)) throw new InvalidOperationException("Accepted an action after duel completion.");
         }
@@ -350,6 +394,9 @@ internal static class StartupTest
             VerifyPreparationAndFacing();
             Console.WriteLine($"Passed startup on {RuntimeInformation.FrameworkDescription} with {expected.Length} required hooks, no duplicate registrations and owner-scoped rollback.");
             LanHandshake.Verify();
+            DirectIpChecks.Verify();
+            CheckpointHudChecks.Verify();
+            ResultsChecks.Verify();
             return 0;
         }
         catch (Exception error)

@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Multiplayer;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Quality;
+using MegaCrit.Sts2.Core.Multiplayer.Messages.Game.Flavor;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Multiplayer.Transport;
 using MegaCrit.Sts2.Core.Platform;
@@ -41,13 +42,18 @@ namespace SpireVersus.Network
         public void SetGameLoading(bool loading) { if (!disposed) net.SetGameLoading(loading); }
         public string GetRawLobbyIdentifier() => net.GetRawLobbyIdentifier();
         public ConnectionStats GetStatsForPeer(ulong peer) => net.GetStatsForPeer(peer);
+        // Borrowed combat rooms have no shared exploration map. Native map nodes can
+        // emit deferred drawing updates even after travel was disabled.
+        private static bool ArenaMapUpdate<T>(T message) where T : INetMessage =>
+            message is MapDrawingMessage or MapDrawingModeChangedMessage or ClearMapDrawingsMessage;
+
         public void SendMessage<T>(T message) where T : INetMessage
         {
-            if (!disposed) net.SendMessage(message);
+            if (!disposed && !ArenaMapUpdate(message)) net.SendMessage(message);
         }
         public void SendMessage<T>(T message, ulong peer) where T : INetMessage
         {
-            if (!disposed) net.SendMessage(message, peer);
+            if (!disposed && !ArenaMapUpdate(message)) net.SendMessage(message, peer);
         }
         public void RegisterMessageHandler<T>(MessageHandlerDelegate<T> handler) where T : INetMessage
         {
