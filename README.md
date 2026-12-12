@@ -4,9 +4,9 @@
 
 **A two-player competitive multiplayer mod for Slay the Spire 2, created and maintained by Marsh.** Pick your own character and build your own deck. Race a friend up the same seeded Spire, meet at an act checkpoint to fight with the deck you built, or go straight to deck preparation and a duel.
 
-**Experimental 0.6.0** targets **STS2 v0.114.0, build `a7b9a9c0`**. Both players need the same mod and compatible gameplay mods. Steam is the default transport. Windows hosts can also open a LAN lobby for Windows or a supported Android launcher.
+**Experimental 0.6.1** targets **STS2 v0.114.0, build `a7b9a9c0`**. Use the same mod build and compatible gameplay mods on both devices. Steam is the default transport. Windows hosts can also open a LAN lobby for Windows or a supported Android launcher.
 
-[Download the 0.6.0 ZIP](SpireVersus/artifacts/SpireVersus-0.6.0-native-duel-experimental.zip) · [Installation and connections](SpireVersus/INSTALL.md) · [Version history](CHANGELOG.md)
+[Download the 0.6.1 ZIP with the focus-border fix](SpireVersus/artifacts/SpireVersus-0.6.1-focus-border-fix.zip) · [Installation and connections](SpireVersus/INSTALL.md) · [Version history](CHANGELOG.md)
 
 ## Choose a mode
 
@@ -34,6 +34,8 @@ For a first look at combat, open **Progressive Duel → Starter fight**. This se
 To uninstall, close the game and remove the two mod files on Windows or disable the mod in the Android launch profile. [Detailed setup and firewall checks](SpireVersus/INSTALL.md)
 
 ## Configure the competition
+
+Settings sit beside the mode illustration on wide screens and stack on smaller screens. Change numeric values with the arrow controls and expand **Modifiers** for optional PvP rules. **Presets**, **Reset to defaults** and **Create Lobby** stay in the footer.
 
 | Setting | Choices and effect |
 | --- | --- |

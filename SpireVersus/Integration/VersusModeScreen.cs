@@ -23,7 +23,11 @@ namespace SpireVersus.Integration
             back = VersusUi.AddBack(this);
             ConnectSignals();
 
-            var scroll = new ScrollContainer { FollowFocus = true };
+            var scroll = new ScrollContainer
+            {
+                FollowFocus = true,
+                HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            };
             AddChild(scroll);
             scroll.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
             scroll.OffsetLeft = 28; scroll.OffsetRight = -28;
@@ -43,7 +47,7 @@ namespace SpireVersus.Integration
                 SizeFlagsHorizontal = SizeFlags.ExpandFill
             };
             cards.AddThemeConstantOverride("h_separation", 0);
-            cards.AddThemeConstantOverride("v_separation", 12);
+            cards.AddThemeConstantOverride("v_separation", 18);
             layout.AddChild(cards);
             foreach (var mode in VersusMode.All)
             {

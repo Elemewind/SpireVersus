@@ -133,6 +133,7 @@ namespace SpireVersus.Integration
             extra.MouseFilter = Control.MouseFilterEnum.Ignore;
             panel.AddChild(extra);
             detailsText = AddText(extra, "", 18, false);
+            detailsText.HorizontalAlignment = HorizontalAlignment.Left;
             if (match.Lan && MatchDetails.Copyable(match.HostAddress) is string address)
             {
                 var copy = new Button { Text = "Copy address", Flat = true, CustomMinimumSize = new Vector2(0, 42) };
@@ -217,7 +218,9 @@ namespace SpireVersus.Integration
             status.Text = state.Status ?? "";
             status.Visible = !string.IsNullOrEmpty(state.Status);
             status.AddThemeColorOverride("font_color", state.Status switch {
-                "Your turn" => new Color(.66f,.95f,.70f), "Opponent’s turn" => new Color(1,.80f,.51f), _ => VersusUi.Cream
+                string text when text.StartsWith("Your turn", StringComparison.Ordinal) => new Color(.66f,.95f,.70f),
+                string text when text.StartsWith("Opponent’s turn", StringComparison.Ordinal) => new Color(1,.80f,.51f),
+                _ => VersusUi.Cream
             });
             detailsText.Text = match.Describe(state.Preparation, state.Connection);
         }

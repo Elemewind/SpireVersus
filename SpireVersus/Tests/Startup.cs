@@ -219,6 +219,31 @@ internal static class StartupTest
         Console.WriteLine("Passed all five mode routes and captions, six independent artwork slots, Steam default and retained LAN settings.");
     }
 
+    private static void VerifyConfigurationControls()
+    {
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        var assembly = typeof(RaceController).Assembly;
+        var step = assembly.GetType("SpireVersus.Integration.VersusSettingControls", true)
+            .GetMethod("StepValue", flags);
+        int Adjust(int value, int direction, int min, int max) =>
+            (int)step.Invoke(null, new object[] { value, direction, min, max });
+        // HP multiplier, starting lives, timer option index and extra energy.
+        foreach (var (min, max) in new[] { (1, 4), (1, 10), (0, 4), (0, 3) })
+        {
+            for (int value = min; value <= max; value++)
+            {
+                if (Adjust(value, -1, min, max) != Math.Max(min, value - 1) ||
+                    Adjust(value, 1, min, max) != Math.Min(max, value + 1))
+                    throw new InvalidOperationException("The UI selector stepped outside its setting range.");
+            }
+        }
+        var stack = assembly.GetType("SpireVersus.Integration.VersusScreen", true).GetMethod("UseStackedLayout", flags);
+        bool Stacks(float width) => (bool)stack.Invoke(null, new object[] { width });
+        if (!Stacks(640f) || Stacks(1200f) || Stacks(1920f))
+            throw new InvalidOperationException("Incorrect mode configuration layout for narrow or wide viewports.");
+        Console.WriteLine("Passed configuration stepper limits and narrow/wide setup layout selection.");
+    }
+
     // Inert identity fixtures only. Never start a game, execute effects or initialize ModelDb here.
     private static void VerifyArenaRouting()
     {
@@ -390,6 +415,7 @@ internal static class StartupTest
             VerifyHooks(expected);
             VerifyRollback();
             VerifyModeOptions();
+            VerifyConfigurationControls();
             VerifyArenaRouting();
             VerifyPreparationAndFacing();
             Console.WriteLine($"Passed startup on {RuntimeInformation.FrameworkDescription} with {expected.Length} required hooks, no duplicate registrations and owner-scoped rollback.");

@@ -1,5 +1,16 @@
 # Spire Versus progress
 
+## 0.6.1 experimental · Native UI and UX refinement
+
+- Shared setup for all five modes pairs the existing illustration with grouped settings on wide screens and stacks them on narrow screens. Back and the action footer stay outside the scroll area.
+- Setup borrows the target game's arrow texture, checkbox sprites, selection reticle, fonts and action scenes. Settings display values separately from labels. Checkpoints use checkboxes and keep one act selected. Modifiers start collapsed and show an enabled count. Presets and reset use secondary controls.
+- Direct IP and results use the body bounds of the native popup. Mode cards wrap, the preparation prompt stays centered and the HUD keeps timed-turn colors while expanded details align left.
+- The manifest sets 0.6.1 with author Marsh. The target remains STS2 v0.114.0 / a7b9a9c0 and configuration still uses protocol 8. Gameplay, network and combat source files match the 0.6.0 repository baseline.
+- DuelRules, RaceLink, CustomRules, QuickDuel and Startup passed. The startup probe checked 58 Harmony hooks against .NET 9.0.7, five mode routes, six artwork resources, selector bounds and wide/narrow layout selection. NativeEffects compiled under the documented isolation requirement.
+- The native focus corners extend outside the arrow button. The settings scroll viewport clipped them at the right edge. Each stepper now reserves 18 logical pixels for the native border. Marsh confirmed the fix in-game. The follow-up build and Startup probe passed, and the fixed ZIP contains that DLL and the original four accompanying files.
+- The [corrected 0.6.1 ZIP](SpireVersus/artifacts/SpireVersus-0.6.1-focus-border-fix.zip) has SHA-256 `26F19E9EEFFDB489B1E45E827A7EEC6ADD83A4B60E18F701CFABB1D11ED61D88`. The first 0.6.1 ZIP had SHA-256 `54898EFF85A798DBF39FADC4FFBDF0CF38FAC5F0402E5451B07DCF2478076C29`.
+- The [device checklist](SpireVersus/TESTING_CHECKLIST.md) covers the remaining visual checks across resolutions and input devices, plus live Steam and LAN checks.
+
 ## 0.6.0 experimental · Custom rules and rematches
 
 - Built against STS2 v0.114.0 / a7b9a9c0. The consolidated DuelRules, RaceLink, CustomRules, QuickDuel and Startup suites passed, including all 58 startup hooks on .NET 9.0.7. NativeEffects compiled under the existing runtime isolation restriction. Simulated checks covered transport retention and release, three fresh session IDs, duplicate consent, stale votes, disconnection, presets, timer packet ordering, potion ownership and energy awarded once.

@@ -1,4 +1,4 @@
-# Install Spire Versus 0.6.0 experimental
+# Install Spire Versus 0.6.1 experimental
 
 Created and maintained by **Marsh**.
 
@@ -8,7 +8,7 @@ Use Slay the Spire 2 **v0.114.0 (a7b9a9c0)** and the same Spire Versus ZIP on bo
 
 Choose **Progressive Duel → Constructed → Create Lobby**. After both players ready up, the guest can choose Constructed too. Choose eight cards and a starting relic. Constructed shows cards from your own character. Drafted gives you eight picks of one card from three. Randomized keeps a basic Attack and Skill when available and fills the other slots automatically. Between-round card offers also come from your character’s pool. Cards marked multiplayer-only by the game are excluded from Progressive Duel preparation and rewards. If you still need a direct enemy target on the last pick, the selection narrows to those cards. Some special cards require specific characters, resources or combat conditions.
 
-Standard PvP and Blitz PvP use your acquired deck at act checkpoints. The character's PvE build stays separate from combat copies. All three modes use the game's combat engine. **Starter fight** is a separate single-fight test using starter decks and normal HP. Install 0.6.0 on both devices. This build uses protocol 8.
+Standard PvP and Blitz PvP use your acquired deck at act checkpoints. The character's PvE build stays separate from combat copies. All three modes use the game's combat engine. **Starter fight** is a separate single-fight test using starter decks and normal HP. Install 0.6.1 on both devices. This build uses protocol 8.
 
 ## Custom rules
 

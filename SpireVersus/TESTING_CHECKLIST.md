@@ -1,4 +1,12 @@
-# Native PvP gameplay test for 0.6.0
+# Native PvP gameplay test for 0.6.1
+
+## Configuration and navigation
+
+1. Open all five modes at 1920×1080. Check the illustration, description, settings alignment, and visibility of Back and Create Lobby. Compare races, checkpoint PvP and Progressive Duel.
+2. Repeat at 1280×720, at ultrawide, and on Android. Resize with a configuration open, then with modifiers or presets expanded. Check that labels remain readable, focused controls scroll into view, and the footer remains reachable.
+3. Use mouse, touch and controller to move in both directions through HP, lives, timer and energy values. Check both ends of each range. Toggle checkpoints and confirm the last selected act cannot be removed. Check whether the last-act hint updates.
+4. Select a transport, choose a preparation method, expand optional modifiers, and save a preset. Switch modes and reopen the original. Load, rename and delete a preset, then reset to defaults. Confirm the host lobby receives the displayed values.
+5. Create and leave both a Steam and LAN lobby. Open the same screen a second time and check focus and duplicate controls. Recheck Windows Direct IP, Progressive Duel preparation, the compact HUD, match details and results.
 
 ## Release acceptance on two devices
 
