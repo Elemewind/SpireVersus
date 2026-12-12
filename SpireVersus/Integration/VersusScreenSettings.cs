@@ -11,56 +11,63 @@ namespace SpireVersus.Integration
         private MatchSettingsStore store;
         private Control checkpointGroup, presetPanel, modifierPanel;
         private Label checkpointHint, storageStatus;
-        private NPopupYesNoButton lives, potions, energy, timer, modifiers, presets;
-        private readonly NPopupYesNoButton[] acts = new NPopupYesNoButton[3];
+        private VersusStepper lives, energy, timer;
+        private CheckBox potions;
+        private Button modifiers, presets;
+        private readonly CheckBox[] acts = new CheckBox[3];
         private OptionButton presetList;
         private LineEdit presetName;
-        private NPopupYesNoButton loadPreset, renamePreset, deletePreset;
+        private Button loadPreset, renamePreset, deletePreset;
 
         private void BuildRuleControls(Control parent)
         {
-            lives = VersusUi.Action(Row(parent), "", () =>
+            lives = VersusSettingControls.Stepper(parent, "Lives per player", 1, 10, value => value.ToString(), value =>
             {
-                options.Rules = options.Rules with { StartingLives = (byte)(options.Rules.StartingLives % 10 + 1) };
+                options.Rules = options.Rules with { StartingLives = (byte)value };
                 SettingsChanged();
             });
             checkpointGroup = VersusUi.Column(4);
             parent.AddChild(checkpointGroup);
-            checkpointGroup.AddChild(VersusUi.Text("Duel after", 22, true));
+            checkpointGroup.AddChild(VersusUi.Text("Duel after", 22));
             var row = Row(checkpointGroup);
             for (int i = 0; i < acts.Length; i++)
             {
                 int bit = 1 << i;
-                acts[i] = VersusUi.Action(row, "", () =>
+                acts[i] = VersusSettingControls.Toggle(row, $"Act {i + 1}", selected =>
                 {
-                    byte mask = (byte)(options.Rules.CheckpointMask ^ bit);
-                    if (mask == 0) return;
+                    byte old = options.Rules.CheckpointMask;
+                    byte mask = (byte)(selected ? old | bit : old & ~bit);
+                    if (mask == 0) { RefreshRuleControls(); return; }
                     options.Rules = options.Rules with { CheckpointMask = mask };
                     SettingsChanged();
                 });
             }
             checkpointHint = VersusUi.Text("", 20);
             checkpointGroup.AddChild(checkpointHint);
-            modifiers = VersusUi.Action(Row(parent), "PvP modifiers", () =>
+            modifiers = VersusSettingControls.Secondary(Row(parent), "Modifiers", () =>
             {
                 modifierPanel.Visible = !modifierPanel.Visible;
                 RefreshRuleControls();
             });
-            modifierPanel = Row(parent);
+            modifierPanel = VersusUi.Column(4);
+            parent.AddChild(modifierPanel);
             modifierPanel.Hide();
-            potions = VersusUi.Action(modifierPanel, "", () =>
+            potions = VersusSettingControls.Toggle(Row(modifierPanel), "No potions", selected =>
             {
-                options.Rules = options.Rules with { NoPotions = !options.Rules.NoPotions };
+                options.Rules = options.Rules with { NoPotions = selected };
                 SettingsChanged();
             });
-            timer = VersusUi.Action(modifierPanel, "", () =>
+            potions.TooltipText = "Prevent potion use in PvP duels.";
+            timer = VersusSettingControls.Stepper(modifierPanel, "Turn timer", 0, 4,
+                value => value == 0 ? "Off" : $"{value * 30}s", value =>
             {
-                options.Rules = options.Rules with { TurnSeconds = (byte)((options.Rules.TurnSeconds + 30) % 150) };
+                options.Rules = options.Rules with { TurnSeconds = (byte)(value * 30) };
                 SettingsChanged();
             });
-            energy = VersusUi.Action(modifierPanel, "", () =>
+            energy = VersusSettingControls.Stepper(modifierPanel, "Extra energy", 0, 3,
+                value => value == 0 ? "Off" : $"+{value}", value =>
             {
-                options.Rules = options.Rules with { ExtraEnergy = (byte)((options.Rules.ExtraEnergy + 1) % 4) };
+                options.Rules = options.Rules with { ExtraEnergy = (byte)value };
                 SettingsChanged();
             });
         }
@@ -68,7 +75,7 @@ namespace SpireVersus.Integration
         private void RefreshRuleControls()
         {
             var rules = options.Rules;
-            lives.SetText($"Lives per player · {rules.StartingLives}");
+            lives.ShowValue(rules.StartingLives);
             checkpointGroup.Visible = options.Mode.Checkpoints;
             int last = 0;
             for (int i = 0; i < acts.Length; i++)
@@ -76,36 +83,51 @@ namespace SpireVersus.Integration
                 int bit = 1 << i;
                 bool selected = (rules.CheckpointMask & bit) != 0;
                 if (selected) last = i + 1;
-                acts[i].SetText($"Act {i + 1}{(selected ? " ✓" : "")}");
-                acts[i].SetEnabled(rules.CheckpointMask != bit);
+                acts[i].SetPressedNoSignal(selected);
+                acts[i].Disabled = rules.CheckpointMask == bit;
+                acts[i].TooltipText = acts[i].Disabled ? "Keep at least one act selected." : "";
             }
-            checkpointHint.Text = $"After Act {last}, duel until one player runs out of lives. Keep at least one checkpoint selected.";
-            modifiers.SetText(modifierPanel.Visible ? "Close modifiers" : "PvP modifiers");
-            timer.SetText(rules.TurnSeconds == 0 ? "Turn timer · Off" : $"Turn timer · {rules.TurnSeconds}s");
-            potions.SetText(rules.NoPotions ? "No potions ✓" : "No potions · Off");
-            energy.SetText(rules.ExtraEnergy == 0 ? "Extra energy · Off" : $"Extra energy +{rules.ExtraEnergy}");
+            checkpointHint.Text = $"After Act {last}, duel until one player runs out of lives.";
+            int count = (rules.NoPotions ? 1 : 0) + (rules.TurnSeconds > 0 ? 1 : 0) + (rules.ExtraEnergy > 0 ? 1 : 0);
+            modifiers.Text = $"{(modifierPanel.Visible ? "Hide modifiers" : "Modifiers")} · {count} enabled";
+            timer.ShowValue(rules.TurnSeconds / 30);
+            potions.SetPressedNoSignal(rules.NoPotions);
+            energy.ShowValue(rules.ExtraEnergy);
         }
 
-        private void BuildPresetControls(Control parent)
+        private void BuildPresetControls(Control footer, Control body)
         {
             store = new MatchSettingsStore(ProjectSettings.GlobalizePath("user://SpireVersus/match-settings.json"));
-            var row = Row(parent);
-            presets = VersusUi.Action(row, "Presets", () =>
+            presets = VersusSettingControls.Secondary(footer, "Presets", () =>
             {
                 presetPanel.Visible = !presetPanel.Visible;
-                presets.SetText(presetPanel.Visible ? "Close presets" : "Presets");
-                if (presetPanel.Visible) TryStorage(() => ListPresets());
+                presets.Text = presetPanel.Visible ? "Close presets" : "Presets";
+                SetStorageStatus("");
+                if (!presetPanel.Visible) return;
+                TryStorage(() => ListPresets());
+                Callable.From(() =>
+                {
+                    if (!GodotObject.IsInstanceValid(presetPanel) || !presetPanel.IsVisibleInTree()) return;
+                    Control first = presetList.Disabled ? presetName : presetList;
+                    scroll.EnsureControlVisible(first);
+                    if (NControllerManager.Instance?.ShouldShowInputGlyphs == true) first.GrabFocus();
+                }).CallDeferred();
             });
-            VersusUi.Action(row, "Reset to defaults", () =>
+            VersusSettingControls.Secondary(footer, "Reset to defaults", () =>
             {
                 new SavedSettings(options.Mode.Art.ToString()).Apply(options);
                 SettingsChanged();
             });
             presetPanel = VersusUi.Column(6);
-            parent.AddChild(presetPanel);
+            body.AddChild(presetPanel);
             presetPanel.Hide();
+            presetPanel.AddChild(VersusUi.Text("Match presets", 24, true));
             var font = GD.Load<Font>("res://themes/kreon_regular_shared.tres");
-            presetList = new OptionButton { CustomMinimumSize = new Vector2(0, 46), ClipText = true };
+            presetList = new OptionButton
+            {
+                CustomMinimumSize = new Vector2(0, 46), ClipText = true,
+                Text = "No saved presets", Disabled = true
+            };
             presetList.AddThemeFontOverride("font", font);
             presetList.AddThemeFontSizeOverride("font_size", 23);
             presetList.GetPopup().AddThemeFontOverride("font", font);
@@ -118,36 +140,40 @@ namespace SpireVersus.Integration
             presetName.AddThemeFontSizeOverride("font_size", 23);
             presetPanel.AddChild(presetName);
             var actions = Row(presetPanel);
-            VersusUi.Action(actions, "Save / overwrite", () => TryStorage(() =>
+            VersusSettingControls.Secondary(actions, "Save / overwrite", () => TryStorage(() =>
             {
                 string name = presetName.Text.Trim();
                 store.Save(name, options);
                 ListPresets(name);
-                storageStatus.Text = "Preset saved.";
+                SetStorageStatus("Preset saved.");
             }));
-            loadPreset = VersusUi.Action(actions, "Load", () => TryStorage(() =>
+            loadPreset = VersusSettingControls.Secondary(actions, "Load", () => TryStorage(() =>
             {
                 store.Load(SelectedName, options);
-                NormalizeTransport();
+                presetPanel.Hide();
+                presets.Text = "Presets";
                 RefreshMode();
+                if (presets.IsVisibleInTree()) presets.GrabFocus();
                 store.Remember(options);
-                storageStatus.Text = "Preset loaded.";
+                SetStorageStatus("Preset loaded.");
             }));
-            renamePreset = VersusUi.Action(actions, "Rename", () => TryStorage(() =>
+            renamePreset = VersusSettingControls.Secondary(actions, "Rename", () => TryStorage(() =>
             {
                 string name = presetName.Text.Trim();
                 store.Rename(SelectedName, name);
                 ListPresets(name);
-                storageStatus.Text = "Preset renamed.";
+                SetStorageStatus("Preset renamed.");
             }));
-            deletePreset = VersusUi.Action(actions, "Delete", () => TryStorage(() =>
+            deletePreset = VersusSettingControls.Secondary(actions, "Delete", () => TryStorage(() =>
             {
                 store.Delete(SelectedName);
                 ListPresets();
-                storageStatus.Text = "Preset deleted.";
+                SetStorageStatus("Preset deleted.");
             }));
             storageStatus = VersusUi.Text("", 20);
-            parent.AddChild(storageStatus);
+            body.AddChild(storageStatus);
+            SetStorageStatus("");
+            foreach (var action in new[] { loadPreset, renamePreset, deletePreset }) action.Disabled = true;
         }
 
         private string SelectedName => presetList.Selected >= 0 ? presetList.GetItemText(presetList.Selected) : "";
@@ -164,8 +190,9 @@ namespace SpireVersus.Integration
             }
             bool any = names.Length > 0;
             presetList.Disabled = !any;
-            foreach (var action in new[] { loadPreset, renamePreset, deletePreset }) action.SetEnabled(any);
+            foreach (var action in new[] { loadPreset, renamePreset, deletePreset }) action.Disabled = !any;
             if (any) presetList.Select(index);
+            else presetList.Text = "No saved presets";
             presetName.Text = any ? names[index] : "";
         }
 
@@ -174,31 +201,31 @@ namespace SpireVersus.Integration
             try { action(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidDataException)
             {
-                storageStatus.Text = e is ArgumentException or InvalidDataException ? e.Message :
-                    "Settings file unavailable. You can still configure and host this match.";
+                SetStorageStatus(e is ArgumentException or InvalidDataException ? e.Message :
+                    "Settings file unavailable. You can still configure and host this match.");
                 GD.PushWarning($"[Spire Versus] Match settings: {e.Message}");
             }
         }
 
-        private void NormalizeTransport()
+        private void SetStorageStatus(string message)
         {
-            if (!OperatingSystem.IsWindows()) options.Transport = VersusTransport.Steam;
+            storageStatus.Text = message;
+            storageStatus.Visible = message.Length > 0;
         }
 
         internal void OpenSettings(VersusMode mode)
         {
-            storageStatus.Text = "";
+            SetStorageStatus("");
             TryStorage(() => store.Restore(options, mode));
-            NormalizeTransport();
             presetPanel.Hide();
             modifierPanel.Hide();
-            presets.SetText("Presets");
+            presets.Text = "Presets";
             RefreshMode();
         }
 
         private void SettingsChanged()
         {
-            storageStatus.Text = "";
+            SetStorageStatus("");
             RefreshSettings();
             TryStorage(() => store.Remember(options));
         }

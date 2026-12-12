@@ -11,13 +11,17 @@ namespace SpireVersus.Integration
         private readonly NSubmenuStack stack;
         private readonly VersusLobbyOptions options;
         private NBackButton back;
-        private NPopupYesNoButton steam, lan, health, preparation, create, nativeDuel;
-        private Label title, description, connection, preparationHint, starterHint;
+        private NPopupYesNoButton create;
+        private Button nativeDuel;
+        private CheckBox steam, lan;
+        private VersusStepper health, preparation;
+        private Label title, description, connection, preparationHint;
         private ScrollContainer scroll;
         private BoxContainer split, identity;
+        private Control layout, modeSettings, preparationGroup, loading;
+        private HFlowContainer footer;
         private string lanAddress;
         private NSubmenuPortrait portrait;
-        private Control modeSettings, preparationGroup, loading;
         private bool busy;
 
         internal VersusScreen(NSubmenuStack stack, VersusLobbyOptions options)
@@ -26,7 +30,8 @@ namespace SpireVersus.Integration
             this.options = options;
         }
 
-        protected override Control InitialFocusedControl => options.Transport == VersusTransport.Lan && OperatingSystem.IsWindows() ? lan : steam;
+        protected override Control InitialFocusedControl => options.Mode.HasDuel ? health.FirstControl :
+            options.Transport == VersusTransport.Lan && OperatingSystem.IsWindows() ? lan : steam;
         public override Control DefaultFocusedControl => InitialFocusedControl;
         public override void _Ready() => EnsureBuilt();
         protected override void OnSubmenuShown() => VersusUi.RevealBack(back);
@@ -37,19 +42,17 @@ namespace SpireVersus.Integration
             back = VersusUi.AddBack(this);
             ConnectSignals();
 
-            var margin = VersusUi.Margin(12, 12);
-            AddChild(margin);
-            margin.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-            margin.AnchorLeft = .065f;
-            margin.AnchorRight = .935f;
-            margin.OffsetTop = 38;
-            margin.OffsetBottom = -138;
+            layout = new Control { MouseFilter = MouseFilterEnum.Ignore };
+            AddChild(layout);
+            layout.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+
             scroll = new ScrollContainer
             {
                 FollowFocus = true,
                 HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
             };
-            margin.AddChild(scroll);
+            layout.AddChild(scroll);
+            scroll.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
             split = new BoxContainer
             {
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -57,8 +60,41 @@ namespace SpireVersus.Integration
                 Alignment = BoxContainer.AlignmentMode.Center
             };
             scroll.AddChild(split);
-            identity = new BoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-            identity.AddThemeConstantOverride("separation", 14);
+            BuildIdentity();
+
+            var body = VersusUi.Column(11);
+            body.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            body.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+            split.AddChild(body);
+            BuildMatchRules(body);
+            BuildConnection(body);
+
+            footer = Row(layout);
+            footer.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomWide);
+            footer.Alignment = FlowContainer.AlignmentMode.End;
+            footer.GrowVertical = GrowDirection.Begin;
+            footer.MouseFilter = MouseFilterEnum.Ignore;
+            BuildPresetControls(footer, body);
+            nativeDuel = VersusSettingControls.Secondary(footer, "Starter fight", () => _ = Create(true));
+            nativeDuel.TooltipText = "A single duel with starter decks and normal HP.";
+            create = VersusUi.Action(footer, "Create Lobby", () => _ = Create());
+            create.FocusMode = FocusModeEnum.All;
+
+            Resized += FitLayout;
+            scroll.Resized += FitSections;
+            footer.MinimumSizeChanged += PositionScroll;
+            FitLayout();
+
+            loading = GD.Load<PackedScene>("res://scenes/screens/main_menu/loading_overlay.tscn").Instantiate<Control>();
+            AddChild(loading);
+            loading.Hide();
+        }
+
+        private void BuildIdentity()
+        {
+            identity = VersusUi.Column(10);
+            identity.Alignment = BoxContainer.AlignmentMode.Center;
+            identity.SizeFlagsVertical = SizeFlags.ShrinkCenter;
             split.AddChild(identity);
             title = VersusUi.Text("", 38, true);
             title.HorizontalAlignment = HorizontalAlignment.Center;
@@ -69,79 +105,89 @@ namespace SpireVersus.Integration
             portrait = GD.Load<PackedScene>("res://scenes/screens/main_menu/submenu_portrait.tscn").Instantiate<NSubmenuPortrait>();
             portrait.CustomMinimumSize = new Vector2(252, 192);
             frame.AddChild(portrait);
+            description = VersusUi.Text("", 23);
+            description.HorizontalAlignment = HorizontalAlignment.Center;
+            identity.AddChild(description);
+        }
 
-            var panel = VersusUi.InfoPanel(22);
-            panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            panel.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-            split.AddChild(panel);
-            var body = VersusUi.Column(12);
-            panel.AddChild(body);
-            description = VersusUi.Text("");
-            body.AddChild(description);
-
-            modeSettings = VersusUi.Column(8);
+        private void BuildMatchRules(Control body)
+        {
+            modeSettings = VersusUi.Column(6);
             body.AddChild(modeSettings);
-            modeSettings.AddChild(VersusUi.Text("Duel settings", 26, true));
-            var hpRow = Row(modeSettings);
-            health = VersusUi.Action(hpRow, "", () =>
-            {
-                options.HpMultiplier = (byte)(options.HpMultiplier % 4 + 1);
-                SettingsChanged();
-            });
-            hpRow.AddChild(VersusUi.Text("Only during duels", 20));
-            var prep = VersusUi.Column(4);
+            modeSettings.AddChild(VersusUi.Text("Duel settings", 27, true));
+            health = VersusSettingControls.Stepper(modeSettings, "Duel HP", 1, 4, value => $"×{value}",
+                value =>
+                {
+                    options.HpMultiplier = (byte)value;
+                    SettingsChanged();
+                });
+            health.Control.TooltipText = "Scales each character’s HP for duels.";
+            var prep = VersusUi.Column(3);
             preparationGroup = prep;
             modeSettings.AddChild(prep);
-            preparation = VersusUi.Action(Row(prep), "", () =>
-            {
-                options.Preparation = (DuelPreparation)(((int)options.Preparation + 1) % 4);
-                SettingsChanged();
-            });
-
+            preparation = VersusSettingControls.Stepper(prep, "Your deck", 0, 3,
+                value => value == 0 ? "Choose later" : ((DuelPreparation)value).ToString(),
+                value =>
+                {
+                    options.Preparation = (DuelPreparation)value;
+                    SettingsChanged();
+                });
             preparationHint = VersusUi.Text("", 20);
             prep.AddChild(preparationHint);
             BuildRuleControls(modeSettings);
-            body.AddChild(VersusUi.Text("Connection", 26, true));
-            var transports = Row(body);
-            steam = VersusUi.Action(transports, "Steam", () => ChangeTransport(VersusTransport.Steam));
-            lan = VersusUi.Action(transports, "LAN / Direct IP", () => ChangeTransport(VersusTransport.Lan));
+        }
+
+        private void BuildConnection(Control body)
+        {
+            var section = VersusUi.Column(4);
+            body.AddChild(section);
+            section.AddChild(VersusUi.Text("Connection", 27, true));
+            var choices = Row(section);
+            steam = VersusSettingControls.Toggle(choices, "Steam", _ => ChangeTransport(VersusTransport.Steam));
+            lan = VersusSettingControls.Toggle(choices, "LAN / Direct IP", _ => ChangeTransport(VersusTransport.Lan));
             lan.Visible = OperatingSystem.IsWindows();
-            connection = VersusUi.Text("");
-            body.AddChild(connection);
-
-            BuildPresetControls(body);
-            var footer = Row(body);
-            create = VersusUi.Action(footer, "Create Lobby", () => _ = Create());
-            nativeDuel = VersusUi.Action(footer, "Starter fight", () => _ = Create(true));
-            starterHint = VersusUi.Text("Starter fight uses your starting deck and normal HP for a single duel.", 20);
-            body.AddChild(starterHint);
-            scroll.Resized += FitLayout;
-            FitLayout();
-
-            loading = GD.Load<PackedScene>("res://scenes/screens/main_menu/loading_overlay.tscn").Instantiate<Control>();
-            AddChild(loading);
-            loading.Hide();
-            MoveChild(back, GetChildCount() - 1);
+            connection = VersusUi.Text("", 21);
+            section.AddChild(connection);
         }
 
         private static HFlowContainer Row(Control parent)
         {
             var row = new HFlowContainer();
-            row.AddThemeConstantOverride("h_separation", 14);
-            row.AddThemeConstantOverride("v_separation", 6);
+            row.AddThemeConstantOverride("h_separation", 12);
+            row.AddThemeConstantOverride("v_separation", 4);
             parent.AddChild(row);
             return row;
         }
 
+        internal static bool UseStackedLayout(float availableWidth) => availableWidth < 840;
+
         private void FitLayout()
         {
-            // The native portrait occupies 252 × 192 logical pixels. Stack the two sections
-            // when the remaining detail column cannot comfortably hold the lobby actions.
-            bool narrow = scroll.Size.X < 820;
-            split.Vertical = narrow;
-            split.AddThemeConstantOverride("separation", narrow ? 14 : 32);
-            identity.Vertical = !narrow || scroll.Size.X < 500;
-            identity.CustomMinimumSize = new Vector2(narrow ? 0 : 280, 0);
+            float gutter = Math.Max(Math.Clamp(Size.X * .06f, 20f, 78f), (Size.X - 1200f) * .5f);
+            layout.OffsetLeft = gutter;
+            layout.OffsetRight = -gutter;
+            // The Back arrow has its own absolute corner and animation. Leave its native hit area clear.
+            footer.OffsetLeft = Math.Max(0, 164 - gutter);
+            footer.OffsetBottom = -32;
+            PositionScroll();
+        }
+
+        private void PositionScroll()
+        {
+            float height = footer.GetCombinedMinimumSize().Y;
+            footer.OffsetTop = footer.OffsetBottom - height;
+            scroll.OffsetTop = 36;
+            scroll.OffsetBottom = -Math.Max(126, height + 46);
+            FitSections();
+        }
+
+        private void FitSections()
+        {
+            bool stacked = UseStackedLayout(scroll.Size.X);
+            split.Vertical = stacked;
+            split.AddThemeConstantOverride("separation", stacked ? 26 : 56);
+            identity.CustomMinimumSize = new Vector2(stacked ? 0 : 340, 0);
+            identity.SizeFlagsHorizontal = stacked ? SizeFlags.ExpandFill : SizeFlags.Fill;
         }
 
         internal void RefreshMode()
@@ -151,13 +197,20 @@ namespace SpireVersus.Integration
             VersusArtwork.Apply(portrait, options.Mode.Art);
             modeSettings.Visible = options.Mode.HasDuel;
             preparationGroup.Visible = options.Mode.Progressive;
-            nativeDuel.Visible = starterHint.Visible = options.Mode.Progressive;
+            nativeDuel.Visible = options.Mode.Progressive;
             scroll.ScrollVertical = 0;
             RefreshSettings();
         }
 
+        private bool CanHost => options.Transport != VersusTransport.Lan || OperatingSystem.IsWindows();
+
         private void ChangeTransport(VersusTransport transport)
         {
+            if (busy || options.Transport == transport)
+            {
+                RefreshSettings();
+                return;
+            }
             options.Transport = transport;
             SettingsChanged();
         }
@@ -165,8 +218,8 @@ namespace SpireVersus.Integration
         private void RefreshSettings()
         {
             RefreshRuleControls();
-            health.SetText($"Duel HP ×{options.HpMultiplier}");
-            preparation.SetText(options.Preparation == DuelPreparation.ChooseInLobby ? "Choose after ready" : options.Preparation.ToString());
+            health.ShowValue(options.HpMultiplier);
+            preparation.ShowValue((int)options.Preparation);
             preparationHint.Text = options.Preparation switch
             {
                 DuelPreparation.Drafted => "Pick one of three cards eight times.",
@@ -174,21 +227,25 @@ namespace SpireVersus.Integration
                 DuelPreparation.Randomized => "Roll an eight-card deck and a starting relic.",
                 _ => "Choose your deck preparation after character selection."
             };
-            preparationHint.Text += " Your opponent chooses their own preparation.";
+            preparationHint.Text += " Your opponent chooses their own method.";
             bool direct = options.Transport == VersusTransport.Lan;
-            steam.SetText(direct ? "Steam" : "Steam ✓");
-            lan.SetText(direct ? "LAN / Direct IP ✓" : "LAN / Direct IP");
-            connection.Text = direct
-                ? $"Join via direct IP · {lanAddress ??= VersusLanHost.AddressText(1)}"
-                : "Friends can join through Steam.";
+            steam.SetPressedNoSignal(!direct);
+            lan.SetPressedNoSignal(direct);
+            connection.Text = !CanHost ? "LAN hosting requires Windows. Choose Steam to host here." :
+                direct ? $"Guests enter {lanAddress ??= VersusLanHost.AddressText(1)}" :
+                "Friends join through Steam.";
+            create.SetEnabled(!busy && CanHost);
+            nativeDuel.Disabled = busy || !CanHost;
         }
 
         private async Task Create(bool native = false)
         {
-            if (busy) return;
+            if (busy || !CanHost) return;
             busy = true;
-            (native ? nativeDuel : create).SetText("Opening…");
-            foreach (var button in new[] { create, nativeDuel, steam, lan, health, preparation }) button.SetEnabled(false);
+            if (native) nativeDuel.Text = "Opening…";
+            else create.SetText("Opening…");
+            create.SetEnabled(false);
+            nativeDuel.Disabled = true;
             back.SetEnabled(false);
             try
             {
@@ -208,12 +265,13 @@ namespace SpireVersus.Integration
                 {
                     busy = false;
                     create.SetText("Create Lobby");
-                    nativeDuel.SetText("Starter fight");
-                    foreach (var button in new[] { create, nativeDuel, steam, lan, health, preparation }) button.SetEnabled(true);
-                    if (Visible)
+                    nativeDuel.Text = "Starter fight";
+                    RefreshSettings();
+                    if (IsVisibleInTree())
                     {
                         VersusUi.RevealBack(back);
-                        create.GrabFocus();
+                        if (CanHost && NModalContainer.Instance?.OpenModal == null)
+                            create.GrabFocus();
                     }
                 }
             }

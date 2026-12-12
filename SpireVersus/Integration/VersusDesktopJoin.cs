@@ -98,13 +98,16 @@ namespace SpireVersus.Integration
                 {
                     var panel = opened.GetNode<NVerticalPopup>("VerticalPopup");
                     panel.SetText("Join by IP", "");
-                    panel.GetNode<Control>("Description").Hide();
+                    var bodySlot = panel.GetNode<Control>("Description");
+                    bodySlot.Hide();
                     var fields = VersusUi.Column(12);
                     panel.AddChild(fields);
-                    fields.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.Center);
-                    fields.OffsetLeft = -196;
-                    fields.OffsetRight = 196;
-                    fields.OffsetTop = -87;
+                    fields.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+                    fields.OffsetLeft = bodySlot.OffsetLeft;
+                    fields.OffsetRight = bodySlot.OffsetRight;
+                    fields.OffsetTop = bodySlot.OffsetTop;
+                    fields.OffsetBottom = bodySlot.OffsetBottom;
+                    fields.Alignment = BoxContainer.AlignmentMode.Center;
                     fields.AddChild(VersusUi.Text("Host IPv4 address", 24));
                     var address = new LineEdit { PlaceholderText = "192.168.1.10", Text = lastAddress,
                         MaxLength = 64, CustomMinimumSize = new Vector2(0, 52), SelectAllOnFocus = true };
@@ -178,17 +181,33 @@ namespace SpireVersus.Integration
             // Follow the native footer's anchors. Preserve the friend-list container.
             direct.AnchorLeft = direct.AnchorRight = refresh.AnchorRight;
             direct.AnchorTop = direct.AnchorBottom = refresh.AnchorTop;
-            direct.OffsetLeft = refresh.OffsetRight + 22;
-            direct.OffsetRight = direct.OffsetLeft + 180;
-            direct.OffsetTop = refresh.OffsetTop + 3;
-            direct.OffsetBottom = direct.OffsetTop + 72;
-            direct.FocusNeighborLeft = direct.GetPathTo(refresh);
-            refresh.FocusNeighborRight = refresh.GetPathTo(direct);
+            var nativeRight = refresh.FocusNeighborRight;
+            var nativeBottom = refresh.FocusNeighborBottom;
+            void FitFooter()
+            {
+                const float width = 180, height = 72, gap = 22;
+                float refreshRight = __instance.Size.X * refresh.AnchorRight + refresh.OffsetRight;
+                bool stack = refreshRight + gap + width + 16 > __instance.Size.X;
+                direct.OffsetLeft = stack ? -width / 2 : refresh.OffsetRight + gap;
+                direct.OffsetRight = direct.OffsetLeft + width;
+                direct.OffsetTop = stack ? refresh.OffsetBottom + 8 : refresh.OffsetTop + 3;
+                direct.OffsetBottom = direct.OffsetTop + height;
+                direct.FocusNeighborLeft = stack ? "" : direct.GetPathTo(refresh);
+                direct.FocusNeighborTop = stack ? direct.GetPathTo(refresh) : "";
+                refresh.FocusNeighborRight = stack ? nativeRight : refresh.GetPathTo(direct);
+                refresh.FocusNeighborBottom = stack ? refresh.GetPathTo(direct) : nativeBottom;
+            }
+            FitFooter();
+            __instance.Resized += FitFooter;
             __instance.VisibilityChanged += () =>
             {
                 if (!__instance.IsVisibleInTree()) Dismiss();
             };
-            __instance.TreeExiting += Dismiss;
+            __instance.TreeExiting += () =>
+            {
+                __instance.Resized -= FitFooter;
+                Dismiss();
+            };
         }
     }
 

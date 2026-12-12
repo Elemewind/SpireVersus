@@ -31,7 +31,8 @@ namespace SpireVersus.Integration
             {
                 var panel = popup.GetNode<NVerticalPopup>("VerticalPopup");
                 panel.SetText(Title, "");
-                panel.GetNode<Control>("Description").Hide();
+                var bodySlot = panel.GetNode<Control>("Description");
+                bodySlot.Hide();
                 if (rematch == null) panel.HideNoButton();
                 else
                 {
@@ -40,12 +41,19 @@ namespace SpireVersus.Integration
                     panel.NoButton.Released += _ => rematch.Vote();
                 }
 
+                // Use the native description bounds, above the two authored popup actions.
+                var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+                panel.AddChild(scroll);
+                scroll.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+                scroll.OffsetLeft = bodySlot.OffsetLeft;
+                scroll.OffsetRight = bodySlot.OffsetRight;
+                scroll.OffsetTop = bodySlot.OffsetTop + 14;
+                scroll.OffsetBottom = bodySlot.OffsetBottom - 8;
                 var content = VersusUi.Column(12);
-                panel.AddChild(content);
-                content.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopWide);
-                content.OffsetLeft = 42;
-                content.OffsetRight = -42;
-                content.OffsetTop = 130;
+                content.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+                content.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
+                content.Alignment = BoxContainer.AlignmentMode.Center;
+                scroll.AddChild(content);
                 AddText(content, Mode, 24);
                 var columns = new HBoxContainer();
                 columns.AddThemeConstantOverride("separation", 16);
@@ -66,9 +74,16 @@ namespace SpireVersus.Integration
                 button.SetText("Return to Main Menu");
                 button.IsYes = true;
                 button.Released += sender => leave();
+                if (rematch != null)
+                {
+                    panel.NoButton.FocusNeighborRight = panel.NoButton.GetPathTo(button);
+                    button.FocusNeighborLeft = button.GetPathTo(panel.NoButton);
+                }
                 Callable.From(() =>
                 {
-                    if (GodotObject.IsInstanceValid(button) && button.IsInsideTree()) button.GrabFocus();
+                    if (GodotObject.IsInstanceValid(button) && button.IsVisibleInTree() &&
+                        button.GetFocusModeWithOverride() != Control.FocusModeEnum.None)
+                        button.GrabFocus();
                 }).CallDeferred();
             };
             return popup;

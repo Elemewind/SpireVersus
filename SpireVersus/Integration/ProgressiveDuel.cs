@@ -46,10 +46,17 @@ namespace SpireVersus.Integration
             var panel = VersusUi.InfoPanel(18);
             choicePanel = panel;
             surface.AddChild(panel);
-            panel.AnchorLeft = .18f;
-            panel.AnchorRight = .82f;
+            panel.AnchorLeft = panel.AnchorRight = .5f;
             panel.AnchorTop = panel.AnchorBottom = .5f;
             panel.GrowVertical = Control.GrowDirection.Both;
+            void FitPrompt()
+            {
+                float halfWidth = Mathf.Min(368, surface.Size.X * .44f);
+                panel.OffsetLeft = -halfWidth;
+                panel.OffsetRight = halfWidth;
+            }
+            FitPrompt();
+            surface.Resized += FitPrompt;
             var column = VersusUi.Column(8);
             panel.AddChild(column);
             var heading = VersusUi.Text(title, 28, true);
@@ -82,6 +89,7 @@ namespace SpireVersus.Integration
             try { return await choice.Task.WaitAsync(lifetime.Token); }
             finally
             {
+                if (GodotObject.IsInstanceValid(surface)) surface.Resized -= FitPrompt;
                 if (GodotObject.IsInstanceValid(panel))
                 {
                     panel.Hide();
