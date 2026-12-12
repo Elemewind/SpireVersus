@@ -3,7 +3,7 @@
 ## 0.6.0 experimental · Custom rules and rematches
 
 - Built against STS2 v0.114.0 / a7b9a9c0. The consolidated DuelRules, RaceLink, CustomRules, QuickDuel and Startup suites passed, including all 58 startup hooks on .NET 9.0.7. NativeEffects compiled under the existing runtime isolation restriction. Simulated checks covered transport retention and release, three fresh session IDs, duplicate consent, stale votes, disconnection, presets, timer packet ordering, potion ownership and energy awarded once.
-- Verified all five archive entries and the packaged DLL against the tested build. The 0.6.0 ZIP SHA-256 is `160DD7B614235E478A89FE97675C1DCB3E17A652F507B7CA5438A2F9408FD49F`. Verified the existing 0.5.5 ZIP still matches its recorded checksum.
+- The original 0.6.0 archive had SHA-256 `160DD7B614235E478A89FE97675C1DCB3E17A652F507B7CA5438A2F9408FD49F`. The documentation and Marsh attribution update repackaged the same gameplay DLL. Updated ZIP SHA-256: `F83E21C112D9DBD43162523D0A94ABD861961208E1010762D3103D3169C81507`.
 
 - Protocol 8 validates and echoes an immutable host ruleset before embark. Standard and Blitz PvP support independent act selections and a last-selected-act elimination series. Standard and Blitz Race retain their original finish conditions. Elimination supports 1–10 lives, with the same total in the HUD, details and results. A fully unreachable schedule interrupts cleanly.
 - Progressive Duel preserves independent character pools and deck preparation. The host's preparation preference applies to the host. The guest chooses locally. Presets and per-mode settings use schema 1 at `user://SpireVersus/match-settings.json`. No run state or session identities are saved.
