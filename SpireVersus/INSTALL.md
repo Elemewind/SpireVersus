@@ -1,5 +1,7 @@
 # Install Spire Versus 0.6.0 experimental
 
+Created and maintained by **Marsh**.
+
 Use Slay the Spire 2 **v0.114.0 (a7b9a9c0)** and the same Spire Versus ZIP on both devices. This LAN path uses the built-in join screen from [ModinMobileSTS/Sts2MobileLauncher](https://github.com/ModinMobileSTS/Sts2MobileLauncher).
 
 ## Prepare a Progressive Duel deck

@@ -1,7 +1,7 @@
 {
   "id": "SpireVersus",
   "name": "Spire Versus",
-  "author": "Spire Versus contributors",
+  "author": "Marsh",
   "description": "Competitive multiplayer for Slay the Spire 2.",
   "version": "0.6.0",
   "min_game_version": "0.114.0",
