@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
-using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Runs;
 using SpireVersus.Combat;
@@ -28,10 +27,26 @@ namespace SpireVersus.Integration
         private readonly Dictionary<(int, ArenaStep), TaskCompletionSource<CheckpointReady>> inbox = new();
         internal bool Switching => arena.Switching;
         internal bool InCombat => arena.InCombat;
+        internal bool UsesCheckpoint(int act) => series.Includes(act);
         internal bool Stopped => stop.IsCancellationRequested;
         internal string Status { get; private set; }
+        internal MatchOutcome Outcome { get; private set; } = MatchOutcome.Interrupted;
         internal int RoundNumber => series.Winner >= 0 ? series.Round : series.Round + 1;
-        internal string LivesDisplay => $"Lives   You {series.Lives(seat)}/3   Opponent {series.Lives(1-seat)}/3";
+        internal int LocalLives => series.Lives(seat);
+        internal int OpponentLives => series.Lives(1-seat);
+        internal DuelPreparation? PreparationMethod => preparation?.Method;
+        // Receive already filters sender and session. A buffered build can arrive before
+        // the local deck is ready. Its header must still describe this exact checkpoint.
+        internal bool PeerReady => !Stopped && !InCombat &&
+            inbox.TryGetValue((series.Round, ArenaStep.Build), out var ready) &&
+            ready.Task.IsCompletedSuccessfully &&
+            IsReadyBuild(ready.Task.Result, series.Round, series.Act,
+                series.LastSelected(series.Act));
+        internal event Action<string> Notice;
+
+        private static bool IsReadyBuild(CheckpointReady build, int round, int act, bool final) =>
+            build.Step == ArenaStep.Build && !build.Abort && build.Round == round && build.Act == act &&
+            build.Final == final && build.Winner == 0 && build.Roster is { Length: > 0 and <= CheckpointReady.MaxRosterBytes };
 
         internal NativeSeries(INetGameService net, ulong peer, RaceAgreement agreement, Control surface, RunState solo)
         {
@@ -43,10 +58,13 @@ namespace SpireVersus.Integration
             session = agreement.Session;
             multiplier = agreement.HpMultiplier;
             seat = net.Type == NetGameType.Host ? 0 : 1;
-            series = new CheckpointSeries(3, (int)(session & 1));
+            int mask = agreement.Checkpoints ? CheckpointSeries.Reachable(agreement.Rules.CheckpointMask, solo.Acts.Count) : 0;
+            bool unreachable = agreement.Checkpoints && mask == 0;
+            series = new CheckpointSeries(agreement.Rules.StartingLives, (int)(session & 1), mask);
             if (agreement.Progressive)
                 preparation = new ProgressiveDuel(solo.Players.Single(), surface, text => Status = text);
             net.RegisterMessageHandler<CheckpointReady>(Receive);
+            if (unreachable) Stop("Match interrupted · No selected checkpoint exists in this run");
         }
 
         private TaskCompletionSource<CheckpointReady> Slot(int round, ArenaStep step)
@@ -71,13 +89,19 @@ namespace SpireVersus.Integration
             var pending = Slot(series.Round, step);
             net.SendMessage(new CheckpointReady { Session = session, Act = series.Act, Round = series.Round,
                 Final = series.Final, Step = step, Winner = winner, Roster = data }, peer);
-            var reply = await pending.Task.WaitAsync(stop.Token);
+            // Build includes the opponent's independent run or deck selection.
+            // Armed and Result acknowledge work that both simulations already started.
+            var reply = await WaitForPeer(step, pending.Task, TimeSpan.FromSeconds(90), stop.Token);
             stop.Token.ThrowIfCancellationRequested();
             if (reply.Act != series.Act || reply.Final != series.Final || reply.Winner != winner ||
                 (step == ArenaStep.Build ? reply.Roster.Length == 0 : !data.SequenceEqual(reply.Roster)))
                 throw new InvalidOperationException($"Peers disagree at {step}, round {series.Round}.");
             return reply.Roster;
         }
+
+        private static Task<CheckpointReady> WaitForPeer(ArenaStep step, Task<CheckpointReady> pending,
+            TimeSpan timeout, CancellationToken token) => step == ArenaStep.Build
+                ? pending.WaitAsync(token) : pending.WaitAsync(timeout, token);
 
         private async Task NextFrame()
         {
@@ -101,7 +125,7 @@ namespace SpireVersus.Integration
                 {
                     stop.Token.ThrowIfCancellationRequested();
                     int act = preparation == null ? solo.CurrentActIndex : series.Act;
-                    bool final = preparation == null && act == solo.Acts.Count - 1;
+                    bool final = series.LastSelected(act);
                     if (!series.Ready(act, final, true)) throw new InvalidOperationException("Unexpected checkpoint.");
                     Status = "Waiting for opponent";
                     var local = CheckpointPlayer.Capture(solo.Players.Single());
@@ -116,29 +140,32 @@ namespace SpireVersus.Integration
                         await NextFrame();
                         Status = $"Loading duel {series.Round + 1}";
                         var result = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
-                        var state = arena.Bind(net, peer, local, remote, FormattableString.Invariant($"SV{session:X16}R{series.Round}"),
-                            multiplier, series.Starter, winner => result.TrySetResult(winner));
+                        var state = await arena.Bind(net, peer, local, remote, FormattableString.Invariant($"SV{session:X16}R{series.Round}"),
+                            multiplier, series.Starter, winner => result.TrySetResult(winner), stop.Token);
                         await Exchange(ArenaStep.Armed, digest);
-                        await arena.Enter(state);
+                        await arena.Enter(state, stop.Token);
                         stop.Token.ThrowIfCancellationRequested();
                         Status = $"Duel {series.Round + 1}";
+                        Notice?.Invoke(Status);
                         ulong winner = await result.Task.WaitAsync(stop.Token);
                         Status = "Confirming duel result";
                         await Exchange(ArenaStep.Result, Array.Empty<byte>(), winner);
-                        if (winner == 0) { Stop("PvP draw"); return; }
+                        if (winner == 0) { Stop("PvP draw", MatchOutcome.Draw); return; }
                         int winningSeat = winner == net.NetId ? seat : winner == peer ? 1-seat : -1;
                         int round = series.Round;
                         if (!series.Finish(act, round, winningSeat)) throw new InvalidOperationException("Invalid duel result.");
                         foreach (var step in Enum.GetValues<ArenaStep>()) inbox.Remove((round, step));
                         if (series.Winner >= 0)
                         {
-                            Stop(series.Winner == seat ? "PvP victory" : "PvP defeat");
+                            bool won = series.Winner == seat;
+                            Stop(won ? "PvP victory" : "PvP defeat", won ? MatchOutcome.Victory : MatchOutcome.Defeat);
                             return;
                         }
+                        Notice?.Invoke(winningSeat == seat ? "Duel won · Opponent lost a life" : "Duel lost · You lost a life");
                     } while (final);
                     await NextFrame();
                     Status = null;
-                    await arena.Resume(preparation != null);
+                    await arena.Resume(preparation != null, stop.Token);
                     stop.Token.ThrowIfCancellationRequested();
                     if (preparation == null) return;
                     await preparation.Reward();
@@ -149,24 +176,20 @@ namespace SpireVersus.Integration
             {
                 if (Stopped) return;
                 GD.PushError($"[Spire Versus] Native round {series.Round} failed: {error}");
-                Stop("Duel failed · Check game log");
+                Stop(error is TimeoutException ? "Checkpoint synchronization timed out" : "Duel failed · Check game log");
                 try { if (net.IsConnected) net.SendMessage(new CheckpointReady { Session = session, Abort = true }, peer); }
                 catch (Exception sendError) { GD.PushError(sendError.ToString()); }
             }
         }
 
-        internal void Stop(string reason)
+        internal void Stop(string reason, MatchOutcome outcome = MatchOutcome.Interrupted)
         {
             if (Stopped) return;
             Status = reason;
+            Outcome = outcome;
             if (arena.InCombat) NativeDuel.InterruptRound();
             stop.Cancel();
             preparation?.Dispose();
-            if (GodotObject.IsInstanceValid(surface))
-            {
-                var exit = VersusUi.Action(surface, "Main Menu", () => { _ = NGame.Instance.ReturnToMainMenuAfterRun(); });
-                exit.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.Center, Control.LayoutPresetMode.KeepSize);
-            }
         }
 
         public void Dispose()

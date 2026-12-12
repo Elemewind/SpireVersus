@@ -32,18 +32,31 @@ if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Leaked handler' }
 
 $a.Packets.Clear()
 $b.Packets.Clear()
-$offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,88,$true,$false,3)
+$custom = [SpireVersus.Network.MatchRules]::new(5,6,$true,2,60)
+$offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,88,$true,$false,3,$false,$custom,0)
 $join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
 try {
+    $old = [SpireVersus.Network.RaceLobbyMessage]::new()
+    $old.Protocol = 7
+    $b.Handlers.RaceLobbyMessage.Invoke($old,11)
+    if ($join.Ready -or !$join.Error) { throw 'Incompatible protocol accepted' }
     $join.Announce()
     $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[0].Message,22)
     $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[0].Message,11)
     if ($offer.Ready -or $join.Ready) { throw 'Early launch' }
+    $wrong = $b.Packets[1].Message.PSObject.Copy()
+    $wrong.Rules = [SpireVersus.Network.MatchRules]::Default
+    $a.Handlers.RaceLobbyMessage.Invoke($wrong,22)
+    if ($offer.Ready -or $join.Rules -ne $custom) { throw 'Unconfirmed host rules' }
     $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[1].Message,22)
     $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[1].Message,11)
     if (!$offer.Ready -or !$join.Ready -or !$join.Checkpoints -or $join.HpMultiplier -ne 3) { throw 'Handshake failed' }
-    $join.Link.Publish(2,48,'Finished')
+    $join.Link.Publish(2,47,'Exploring','SILENT',13,72)
     $a.Handlers.ProgressMessage.Invoke($b.Packets[2].Message,22)
+    $join.Link.Publish(2,48,'Finished')
+    $a.Handlers.ProgressMessage.Invoke($b.Packets[3].Message,22)
+    if ($offer.Link.OpponentCharacter -ne 'SILENT' -or $offer.Link.OpponentHp -ne 13 -or
+        $offer.Link.OpponentMaxHp -ne 72 -or $offer.Link.OpponentFloor -ne 48) { throw 'Terminal stats were erased' }
     $offer.Link.Publish(2,50,'Finished')
     $b.Handlers.RaceResult.Invoke($a.Packets[2].Message,11)
     if ($offer.Link.Winner -ne 22 -or $join.Link.Winner -ne 22 -or $a.Packets.Count -ne 3) { throw 'Conflicting winners' }
@@ -109,6 +122,9 @@ foreach ($role in 'Host','Client') {
         $link = [SpireVersus.Network.RaceLink]::new($view,22,12345)
         if ($endpoint.Handlers.Count -ne 2 -or $endpoint.Subscriptions -lt 1) { throw 'Missing arena handlers' }
         $link.Publish(0,$round,'AtCheckpoint')
+        $ink = [MegaCrit.Sts2.Core.Multiplayer.Messages.Game.Flavor.MapDrawingMessage]::new()
+        $view.SendMessage($ink)
+        $view.SendMessage($ink,[ulong]22)
         $view.Dispose()
         $link.Dispose()
         $view.Disconnect([MegaCrit.Sts2.Core.Entities.Multiplayer.NetError]::Quit,$false)

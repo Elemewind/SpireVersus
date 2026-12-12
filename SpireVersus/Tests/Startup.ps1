@@ -5,7 +5,7 @@ $testDir = $PSScriptRoot
 $mod = Join-Path $out.FullName SpireVersus.dll
 $refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($mod))
 $trees.Clear()
-foreach ($file in 'Startup.cs','LanHandshake.cs') {
+foreach ($file in 'Startup.cs','LanHandshake.cs','DirectIpChecks.cs','CheckpointHudChecks.cs','ResultsChecks.cs') {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
         [IO.File]::ReadAllText((Join-Path $testDir $file))))
 }

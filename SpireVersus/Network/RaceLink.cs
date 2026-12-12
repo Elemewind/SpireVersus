@@ -13,6 +13,7 @@ namespace SpireVersus.Network
         private readonly PeerProgress local = new PeerProgress();
         private readonly PeerProgress remote = new PeerProgress();
         public ulong? Winner { get; private set; }
+        internal PeerProgress LocalProgress => local;
         public int OpponentAct => remote.Act;
         public RunStatus OpponentStatus => remote.Status;
         public string OpponentCharacter { get; private set; }
@@ -69,7 +70,12 @@ namespace SpireVersus.Network
                 RequiresResync = true;
                 return;
             }
-            OpponentCharacter=message.Character; OpponentHp=message.Hp; OpponentMaxHp=message.MaxHp;
+            if (!string.IsNullOrEmpty(message.Character)) OpponentCharacter = message.Character;
+            if (message.MaxHp > 0 && message.Hp >= 0 && message.Hp <= message.MaxHp)
+            {
+                OpponentHp = message.Hp;
+                OpponentMaxHp = message.MaxHp;
+            }
             OpponentAdvanced?.Invoke(remote.Act, remote.Floor, remote.Status);
             Adjudicate(sender, remote.Status);
         }

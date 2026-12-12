@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 
@@ -7,23 +10,26 @@ namespace SpireVersus.Integration
 
     internal static class VersusArtwork
     {
-        // Each slot is independent. Only the texture changes when final art is available.
-        internal static string ResourcePath(VersusArt slot) => slot switch
-        {
-            VersusArt.Multiplayer => "res://images/ui/main_menu/submenu_host.png",
-            VersusArt.StandardRace => "res://images/ui/main_menu/submenu_standard.png",
-            VersusArt.BlitzRace => "res://images/ui/main_menu/submenu_blitz.png",
-            VersusArt.StandardPvp => "res://images/ui/main_menu/submenu_dread.png",
-            VersusArt.BlitzPvp => "res://images/ui/main_menu/submenu_daily.png",
-            VersusArt.ProgressiveDuel => "res://images/ui/main_menu/submenu_custom.png",
-            _ => "res://images/ui/main_menu/submenu_unknown.png"
-        };
+        private static readonly Dictionary<VersusArt, Texture2D> textures = new();
+        internal static string ResourcePath(VersusArt slot) => $"SpireVersus.Artwork.{slot}.png";
 
         internal static void Apply(NSubmenuPortrait portrait, VersusArt slot)
         {
-            var path = ResourcePath(slot);
-            if (!ResourceLoader.Exists(path)) path = "res://images/ui/main_menu/submenu_unknown.png";
-            portrait.Texture = GD.Load<Texture2D>(path);
+            if (!textures.TryGetValue(slot, out var texture))
+            {
+                string name = ResourcePath(slot);
+                using var source = typeof(VersusArtwork).Assembly.GetManifestResourceStream(name)
+                    ?? throw new FileNotFoundException("Missing Versus portrait", name);
+                using var data = new MemoryStream();
+                source.CopyTo(data);
+                using var image = new Image();
+                if (image.LoadPngFromBuffer(data.ToArray()) != Error.Ok)
+                    throw new InvalidDataException(name);
+                // Double native portrait resolution for larger configuration previews.
+                image.Resize(756, 576, Image.Interpolation.Lanczos);
+                textures[slot] = texture = ImageTexture.CreateFromImage(image);
+            }
+            portrait.Texture = texture;
         }
     }
 }

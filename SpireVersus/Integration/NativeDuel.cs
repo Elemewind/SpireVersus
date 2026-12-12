@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using SpireVersus.Network;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
@@ -25,11 +27,15 @@ using MegaCrit.Sts2.Core.Runs;
 namespace SpireVersus.Integration
 {
     // One live native multiplayer run. No parallel card state, damage queue or UI simulation.
-    internal sealed class NativeDuel
+    internal sealed partial class NativeDuel
     {
         private static NativeDuel current;
         private readonly INetGameService service;
         private readonly ulong opponent;
+        private MatchDetails starterDetails;
+        private MatchFeedback starterFeedback;
+        private CanvasLayer starterResultLayer, starterHudLayer;
+        private long starterStarted;
         private int nextSeat;
         private RunState run;
         private CombatState combat;
@@ -62,6 +68,12 @@ namespace SpireVersus.Integration
             void Add(Type type, string method, string patch, bool prefix = true) =>
                 hooks.Add(StartupHooks.RequireDeclared(type, method, _ => true), typeof(NativeDuel), patch, prefix);
 
+            Add(typeof(MegaCrit.Sts2.Core.Nodes.Multiplayer.NRemoteMouseCursorContainer), "UpdateCursorVisibility", nameof(CursorVisibility), false);
+            Add(typeof(MegaCrit.Sts2.Core.Nodes.Multiplayer.NRemoteMouseCursorContainer), "AddCursor", nameof(CursorVisibility), false);
+            Add(typeof(PotionModel), "EnqueueManualUse", nameof(AllowManualPotion));
+            Add(typeof(MegaCrit.Sts2.Core.Models.Potions.FairyInABottle), "ShouldDie", nameof(FairyDeath), false);
+            Add(typeof(PlayerCombatState), "ResetEnergy", nameof(BonusEnergy), false);
+            Add(typeof(PlayerCombatState), "AddMaxEnergyToCurrent", nameof(BonusEnergy), false);
             Add(typeof(RunManager), "SetUpNewMultiplayer", nameof(BindRun));
             Add(typeof(RunManager), "CreateRoom", nameof(CreateArena));
             Add(typeof(RunManager), "RemotePlayerDisconnected", nameof(PeerLeft), false);
@@ -91,17 +103,31 @@ namespace SpireVersus.Integration
                 if (current != this) return;
                 Log.Info($"[Spire Versus] Native duel turn loop stopped. Winner {winner?.ToString() ?? "draw"}.");
                 if (completed != null) completed(winner ?? 0);
-                else ShowResult(winner == null ? "Draw" : winner == service.NetId ? "Victory" : "Defeat");
+                else ShowResult(winner == null ? MatchOutcome.Draw :
+                    winner == service.NetId ? MatchOutcome.Victory : MatchOutcome.Defeat);
             }).CallDeferred();
         }
 
-        internal static void Arm(INetGameService service, ulong opponent, ulong session)
+        internal static void Arm(INetGameService service, ulong opponent, ulong session, MatchDetails details = null)
         {
             if (current != null) throw new InvalidOperationException("A native duel is already active.");
-            current = new NativeDuel(service, opponent, session);
+            current = new NativeDuel(service, opponent, session)
+            {
+                rules = details?.Rules ?? RaceController.ActiveRules,
+                starterDetails = details,
+                starterStarted = details != null ? Stopwatch.GetTimestamp() : 0
+            };
+            if (current.rules.TurnSeconds > 0) service.RegisterMessageHandler<TurnClockMessage>(current.ReceiveClock);
         }
 
-        internal static void Close() => current = null;
+        internal static void Close()
+        {
+            var duel = current;
+            current = null;
+            duel?.StopClock();
+            duel?.starterFeedback?.Dispose();
+            if (GodotObject.IsInstanceValid(duel?.starterResultLayer)) duel.starterResultLayer.QueueFree();
+        }
 
         internal static void BeginRound(INetGameService service, ulong opponent, int starter,
             RunState run, Action<ulong> completed)
@@ -147,13 +173,25 @@ namespace SpireVersus.Integration
         {
             var duel = current;
             if (duel?.combat == null) return;
+            duel.StartClock(__instance);
             if (duel.completed == null && __instance.GetNodeOrNull<CanvasLayer>("SpireVersusStarterHud") == null)
             {
                 var layer = new CanvasLayer { Name = "SpireVersusStarterHud", Layer = 8 };
+                duel.starterHudLayer = layer;
                 __instance.AddChild(layer);
-                var hud = new MatchHud(layer);
+                var hud = new MatchHud(layer, duel.starterDetails);
                 var tree = __instance.GetTree();
-                void UpdateHud() => hud.Display("Starter fight", null, duel.ended ? "Fight over" : TurnCaption);
+                string previous = null;
+                bool wasConnected = false;
+                void UpdateHud()
+                {
+                    string caption = duel.ended ? "Fight over" : TurnCaption ?? "Starting duel";
+                    bool connected = duel.service.IsConnected;
+                    if (caption == previous && connected == wasConnected) return;
+                    previous = caption;
+                    wasConnected = connected;
+                    hud.Display(new HudState("Starter fight", caption, Connection: connected ? "Connected" : "Disconnected"));
+                }
                 tree.ProcessFrame += UpdateHud;
                 layer.TreeExiting += () => tree.ProcessFrame -= UpdateHud;
                 UpdateHud();
@@ -190,7 +228,8 @@ namespace SpireVersus.Integration
                 var duel = current;
                 if (duel?.actor == null || duel.activeTurn == null || duel.ended) return null;
                 if (duel.combat.CurrentSide != CombatSide.Player) return "Resolving turn";
-                return duel.actor.NetId == duel.opponent ? "Opponent’s turn" : "Your turn";
+                string turn = duel.actor.NetId == duel.opponent ? "Opponent’s turn" : "Your turn";
+                return duel.rules?.TurnSeconds > 0 && duel.secondsLeft >= 0 ? $"{turn} · {duel.secondsLeft}s" : turn;
             }
         }
 
@@ -266,6 +305,11 @@ namespace SpireVersus.Integration
                 nextSeat = 1 - nextSeat;
             }
             actor = participants[0];
+            energyGranted = false;
+            deadlineStart = 0;
+            turnSerial++;
+            secondsLeft = -1;
+            endRequested = false;
         }
 
         private static bool AdvanceActor(Player ____player) =>
@@ -277,11 +321,21 @@ namespace SpireVersus.Integration
             if (duel?.combat == null) return true;
             if (action is not (PlayCardAction or UsePotionAction or EndPlayerTurnAction or UndoEndPlayerTurnAction))
                 return true;
+            if (action is UsePotionAction && duel.rules?.NoPotions == true) return false;
+
             return !duel.ended && duel.combat.CurrentSide == CombatSide.Player &&
                 sender == duel.actor.NetId && action.OwnerId == sender;
         }
 
-        private static bool LocalAction(GameAction action) => current == null || Allows(action, current.service.NetId);
+        private static bool LocalAction(GameAction action)
+        {
+            if (current == null) return true;
+            // Reject an undo before it enters the queue. Received actions must never
+            // be filtered according to when a clock packet reached this client.
+            if (action is UndoEndPlayerTurnAction && current.rules?.TurnSeconds > 0 && current.secondsLeft == 0)
+                return false;
+            return Allows(action, current.service.NetId);
+        }
         private static bool HostAction(GameAction action, ulong actionOwnerId) => Allows(action, actionOwnerId);
 
         private static bool KeepArenaOpen(object turnState, ref bool __result)
@@ -328,19 +382,27 @@ namespace SpireVersus.Integration
         {
             if (ended) return;
             StopTurns(activeTurn);
-            Callable.From(() => { if (current == this) ShowResult(result); }).CallDeferred();
+            Callable.From(() => { if (current == this) ShowResult(MatchOutcome.Interrupted, result); }).CallDeferred();
         }
 
-        private void ShowResult(string result)
+        private void ShowResult(MatchOutcome outcome, string note = null)
         {
-            Log.Info($"[Spire Versus] Native duel ended. {result}.");
-            var popup = NErrorPopup.Create("Spire Versus", result, false);
-            popup.TreeExited += () =>
-            {
-                if (current == this && !RunManager.Instance.IsCleaningUp)
-                    _ = NGame.Instance.ReturnToMainMenuAfterRun();
-            };
-            NModalContainer.Instance.Add(popup);
+            if (starterDetails == null || starterFeedback != null) return;
+            if (GodotObject.IsInstanceValid(starterHudLayer)) starterHudLayer.Hide();
+            Log.Info($"[Spire Versus] Native duel ended. {outcome}.");
+            var tree = NGame.Instance.GetTree();
+            starterResultLayer = new CanvasLayer { Layer = 8 };
+            tree.Root.AddChild(starterResultLayer);
+            var feedback = starterFeedback = new MatchFeedback(starterResultLayer);
+            tree.ProcessFrame += feedback.Tick;
+            starterResultLayer.TreeExiting += () => tree.ProcessFrame -= feedback.Tick;
+            var local = new ResultPlayer(starterDetails.LocalCharacter.Title.GetFormattedText(),
+                outcome == MatchOutcome.Victory ? "Rounds won  1" : "Rounds won  0");
+            var rival = new ResultPlayer(starterDetails.Opponent.Title.GetFormattedText(),
+                outcome == MatchOutcome.Defeat ? "Rounds won  1" : "Rounds won  0");
+            feedback.End(new MatchResult(outcome, "Progressive Duel · Starter fight", local, rival,
+                Stopwatch.GetElapsedTime(starterStarted), note));
+            feedback.Tick();
         }
     }
 }

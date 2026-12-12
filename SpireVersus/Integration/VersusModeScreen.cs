@@ -66,7 +66,7 @@ namespace SpireVersus.Integration
                 configuration.EnsureBuilt();
             }
 
-            configuration.RefreshMode();
+            configuration.OpenSettings(mode);
             stack.Push(configuration);
         }
     }

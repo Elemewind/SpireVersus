@@ -1,5 +1,50 @@
 # Spire Versus progress
 
+## 0.6.0 experimental · Custom rules and rematches
+
+- Built against STS2 v0.114.0 / a7b9a9c0. The consolidated DuelRules, RaceLink, CustomRules, QuickDuel and Startup suites passed, including all 58 startup hooks on .NET 9.0.7. NativeEffects compiled under the existing runtime isolation restriction. Simulated checks covered transport retention and release, three fresh session IDs, duplicate consent, stale votes, disconnection, presets, timer packet ordering, potion ownership and energy awarded once.
+- Verified all five archive entries and the packaged DLL against the tested build. The 0.6.0 ZIP SHA-256 is `160DD7B614235E478A89FE97675C1DCB3E17A652F507B7CA5438A2F9408FD49F`. Verified the existing 0.5.5 ZIP still matches its recorded checksum.
+
+- Protocol 8 validates and echoes an immutable host ruleset before embark. Standard and Blitz PvP support independent act selections and a last-selected-act elimination series. Standard and Blitz Race retain their original finish conditions. Elimination supports 1–10 lives, with the same total in the HUD, details and results. A fully unreachable schedule interrupts cleanly.
+- Progressive Duel preserves independent character pools and deck preparation. The host's preparation preference applies to the host. The guest chooses locally. Presets and per-mode settings use schema 1 at `user://SpireVersus/match-settings.json`. No run state or session identities are saved.
+- Optional PvP rules include a host-clocked turn deadline, potion restrictions and extra energy. The acting client submits native end-turn only after local input, modal and queue checks pass. Native cursor containers switch from lobby to shared combat input, release their room subscriptions on exit, and apply native visibility when returning to co-op.
+- Completed connected matches offer mutual-consent rematch through native host admission and client JoinFlow. Only the transport survives cleanup. The new lobby negotiates a fresh session after character selection. Starter fight uses the native run-owned service, which disconnects during cleanup, and has no rematch action. Interrupted results also return directly to the menu.
+- Live verification remains open for Steam, Windows Direct IP, Android LAN, consecutive rematches, timed choices, cursor transitions and graphical layout. Keep the 0.5.5 archive as an independent fallback. See the [release checklist](SpireVersus/TESTING_CHECKLIST.md).
+
+## 0.5.5 experimental · Arena transitions and synchronization
+
+- The desktop log identifies two old-room callbacks during the return to solo play. NCreature.OnUnfocus and CombatStateTracker.CallCombatStateChangedDeferred looked up the local player after the run identity changed. ArenaRun now detaches room controls and awaits RunManager.ExitCurrentRooms under the outgoing identity before cleanup and rebinding. Interrupted loads check cancellation before further scene changes. An unexpected replacement run interrupts the series instead of waiting for a fight it never entered. Graphical confirmation is pending.
+- ProgressiveDuel.Choose was the caller in the focus warning. Its options are now keyboard-focusable and initial focus is deferred until the live, visible control accepts focus. The Direct IP popup also checks effective focus before handing it back.
+- NativeSeries gives Armed and Result acknowledgments 90 seconds. A timeout interrupts the series and sends the existing abort packet. Independent progression, preparation and player turns remain untimed. A still-connected peer stalled before sending its build cannot be distinguished from a slow player by this protocol.
+- The borrowed arena service prevents native map ink and drawing-mode updates from escaping a combat room with no shared map. Other traffic and normal multiplayer map drawing retain their native paths. RaceController sends terminal character and HP data. RaceLink preserves last-known values when older messages omit them, including the distinction between zero HP and unknown HP.
+- The 0.5.4 character-pool and cooperative-card filters already cover Drafted, Constructed, Randomized and add-card rewards. Target runtime fixtures verify active-seat ownership of manual potion actions. No evidence established an infinite-combo queue defect. A player can keep playing a legal repeatable combo until they yield. Direct IP uses the native join flow, including its failure UI, disconnect and loading-state cleanup.
+- Target v0.114.0 / a7b9a9c0. DuelRules, simulated RaceLink, QuickDuel and .NET 9.0.7 startup passed, including 52 hooks, five routes, six art slots, handshake compatibility, terminal data retention, two-room cleanup, checkpoint timeout and cancellation, potion sender checks and simultaneous death. NativeEffects compiled only under its existing isolation requirement.
+- The [device checklist](SpireVersus/TESTING_CHECKLIST.md) covers the remaining Windows Direct IP crash retest, Android LAN, combat-to-map transitions, repeated matches, Poison death, focus and vanilla smoke checks. No live 0.5.5 multiplayer or graphical run was performed.
+
+## 0.5.4 experimental · Results and Direct IP recovery
+
+- The original GUI worktree already contained the four recovered series properties and a current-checkpoint readiness guard. Both 0.5.3 ZIPs and the original source backup were verified before editing. A successful intermediate DLL is in `SpireVersus/artifacts/checkpoints/0.5.4-results`.
+- `VersusDesktopJoin.cs` uses the native generic popup and an address field with the native font. Closing the popup releases modal input before the existing ENet join flow starts. Malformed addresses show the game's error dialog. The native join path continues to show connection errors and timeouts. Neither the Godot logs nor the Windows application events supplied a matching Direct IP crash trace. The proposed UI fix needs a clean live retest.
+- `MatchResult.cs` and `MatchFeedback.cs` use the game's popup frame, fonts and focusable actions. `RaceController.cs`, `NativeSeries.cs`, `NativeDuel.cs` and `RaceLink.cs` supply the existing result and progress data. Final results identify both characters by their localized names and show the round score and lives or the last known race progress. Match time is locally observed elapsed time. Unknown progress stays unavailable.
+- `ProgressiveDuel.cs` uses native `CardMultiplayerConstraint.MultiplayerOnly` for Drafted, Constructed, Randomized and between-round rewards, keeping the chosen character’s pool and the existing final targeted-card rule.
+- The reported 0.5.3 Steam match verified startup, all six paintings, setup, HUD and details, preparation, disconnect and menu return. Windows Direct IP reportedly crashed. Android LAN is pending. Out-of-turn potion use is an unconfirmed playtest observation deferred to another update.
+- Build passed against STS2 v0.114.0 (`a7b9a9c0`). Startup passed 52 hooks, five modes, six art resources, LAN handshake, Direct IP parsing, checkpoint readiness, result and eligibility checks. RaceLink passed. The final ZIP is `SpireVersus/artifacts/SpireVersus-0.5.4-native-duel-experimental.zip`.
+
+Next action is the [device test](SpireVersus/TESTING_CHECKLIST.md) of Direct IP success, invalid input, cancel and timeout, and race and duel results from both seats. Recheck Android LAN and menu cleanup in a second match.
+
+## 0.5.3 experimental · GUI refinement
+
+Built for STS2 v0.114.0 / a7b9a9c0 in the original GUI worktree. Local Git history starts at `a125155`. GitHub main `a6c31df` differs by the README rename and the 0.5.2 ZIP, which were synchronized by matching their Git blob hashes after command-line Git required sign-in.
+
+- The upper-right HUD uses native character icons, health-bar art and outlined fonts. Compact race, checkpoint and duel layouts share a collapsed match-details control. LAN sessions show and copy a known join address. Readiness indicates a nonempty build packet received from the expected peer for the current checkpoint, with matching round, act and final flag. It clears during combat, on stop and when the round changes.
+- Windows Join has a Direct IP button beside Refresh and a native popup for IPv4 input and connection. The Windows dialog accepts the copied endpoint with UDP port 33771. Android continues through its launcher’s Join screen.
+- Match setup and deck preparation retain the existing options and card rules. The setup includes clearer preparation descriptions. Preparation uses native rewards, upgrade previews and relic selection. Round notices use the native banner. Interrupted or completed series show a native popup with a Main Menu action and clean up their overlays on return.
+- The six supplied paintings are embedded in the DLL and display in the native portrait frames. See [artwork mapping](SpireVersus/ARTWORK.md) and the [GUI device checklist](SpireVersus/TESTING_CHECKLIST.md).
+
+The prior 0.5.3 desktop playtest log records mod initialization, progression packets and multiple rounds completing. Repeated card and power UI exceptions in that log originated in TheFoolQOL hooks. The log also shows late native map drawing messages during a Steam arena transition. Combat continued after those messages. The final package still needs a clean Windows/Android visual and connection pass, including disconnect and menu restoration.
+
+The final worktree passed the RaceLink suite and the startup probe on .NET 9.0.7. Startup checked all 52 required hooks, all five modes, the six embedded artwork slots, native LAN negotiation, round completion, rollback and duplicate initialization. The new checks exercise Direct IP address parsing and reject readiness for stale, future or mismatched checkpoint packets. Live input, layout and popup behavior are covered by the device checklist.
+
 ## 0.5.2 experimental — Duel completion, character pools and HUD
 
 Built from the original checkout’s 0.5.1 commit `fbb6057` for STS2 v0.114.0 / a7b9a9c0. Both peers need the 0.5.2 package. Protocol 7 prevents a 0.5.1 peer from negotiating a match with the older round-completion behavior.

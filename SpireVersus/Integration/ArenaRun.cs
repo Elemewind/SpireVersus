@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
+using Godot;
 using MegaCrit.Sts2.Core.Assets;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -41,14 +43,19 @@ namespace SpireVersus.Integration
 
         internal ArenaRun(RunState solo) { this.solo = solo; }
 
-        private void Release()
+        private static readonly MethodInfo ExitRooms = StartupHooks.RequireDeclared(typeof(RunManager), "ExitCurrentRooms");
+
+        private async Task Release(CancellationToken token)
         {
+            // Unfocus the outgoing controls while LocalContext still owns their combat.
+            NRun.Instance.SetCurrentRoom(new Control { MouseFilter = Control.MouseFilterEnum.Ignore });
+            await (Task)ExitRooms.Invoke(manager, null);
+            token.ThrowIfCancellationRequested();
             Switching = true;
             try
             {
                 // Detach this room's handlers before native cleanup disconnects its service.
-                connection?.Dispose();
-                connection = null;
+                ReleaseConnection();
                 manager.CleanUp(false);
                 SetLobby.Invoke(manager, new object[] { null });
             }
@@ -64,8 +71,8 @@ namespace SpireVersus.Integration
             Lobby.Invoke(manager, new object[] { net, state, seats });
         }
 
-        internal RunState Bind(INetGameService net, ulong opponent, CheckpointPlayer local, CheckpointPlayer remote,
-            string seed, int multiplier, int starter, Action<ulong> finish)
+        internal async Task<RunState> Bind(INetGameService net, ulong opponent, CheckpointPlayer local, CheckpointPlayer remote,
+            string seed, int multiplier, int starter, Action<ulong> finish, CancellationToken token)
         {
             bool host = net.Type == NetGameType.Host;
             // RunState.CreateShared binds the deck owners exactly once.
@@ -84,45 +91,56 @@ namespace SpireVersus.Integration
                 GameMode.Standard, false, solo.AscensionLevel, seed);
             state.ExtraFields.StartedWithNeow = true;
             if (connection == null) elapsed = manager.RunTime;
-            Release();
+            await Release(token);
             connection = ArenaService.Borrow(net);
             Initialize(state, connection, 0);
+            NGame.Instance.RemoteCursorContainer.Initialize(manager.InputSynchronizer, players.Select(p => p.NetId));
             manager.GenerateRooms();
             NativeDuel.BeginRound(connection, opponent, starter, state, finish);
             return state;
         }
 
-        internal async Task Enter(RunState state)
+        internal async Task Enter(RunState state, CancellationToken token)
         {
             await NGame.Instance.LoadRun(state, null);
-            if (manager.DebugOnlyGetState() != state || connection == null) return;
+            token.ThrowIfCancellationRequested();
+            if (manager.DebugOnlyGetState() != state || connection == null)
+                throw new InvalidOperationException("The arena run changed before combat was entered.");
             NMapScreen.Instance.SetTravelEnabled(false);
             NMapScreen.Instance.Close(false);
             await manager.EnterMapCoord(state.Map.StartingMapPoint.coord);
         }
 
-        internal async Task Resume(bool progressive)
+        internal async Task Resume(bool progressive, CancellationToken token)
         {
-            Release();
+            await Release(token);
             Initialize(solo, new NetSingleplayerGameService(), elapsed);
             await PreloadManager.LoadRunAssets(solo.Players.Select(p => p.Character));
+            token.ThrowIfCancellationRequested();
             await PreloadManager.LoadActAssets(solo.Act);
-            if (manager.DebugOnlyGetState() != solo) return;
+            token.ThrowIfCancellationRequested();
+            if (manager.DebugOnlyGetState() != solo)
+                throw new InvalidOperationException("The preparation or exploration run changed during resume.");
             manager.Launch();
-            while (solo.CurrentRoomCount > 0) solo.PopCurrentRoom();
             NGame.Instance.RootSceneContainer.SetCurrentScene(NRun.Create(solo));
             if (progressive)
             {
                 await manager.LoadIntoLatestMapCoord(null);
+                token.ThrowIfCancellationRequested();
                 NMapScreen.Instance.SetTravelEnabled(false);
                 NMapScreen.Instance.Close(false);
             }
             else await manager.EnterAct(solo.CurrentActIndex + 1, false);
         }
 
-        public void Dispose()
+        public void Dispose() => ReleaseConnection();
+
+        private void ReleaseConnection()
         {
-            connection?.Dispose();
+            if (connection == null) return;
+            // The native cursor container owns this room's input subscription.
+            NGame.Instance.RemoteCursorContainer.Deinitialize();
+            connection.Dispose();
             connection = null;
         }
     }
