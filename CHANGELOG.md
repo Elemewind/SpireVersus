@@ -4,6 +4,29 @@ Development milestones in reverse chronological order. Detailed test results and
 
 > **Historical status:** Versions 0.1.0–0.3.x are reconstructed development milestones, not verified release tags. Version 0.4.0 is a confirmed historical package according to the maintainer's records. Historical game-mode names and scope reflect their respective milestones, not necessarily the current game modes. Earlier implementation details and regression results have not been independently reverified for this documentation update.
 
+## Version overview
+
+| Version | Player-facing changes / development milestones |
+| --- | --- |
+| [0.6.2](#062--pvp-power-timing-and-duel-fixes) | Corrected PvP power expiration, repaired Go for the Eyes play action, and made Progressive Duel preparation a shared host setting. Protocol 9. |
+| [0.6.1](#061--mode-setup-and-interface-refinements) | Refined mode setup controls, Direct IP, match details, results layouts, and the settings arrow border. |
+| [0.6.0](#060--match-rules-presets-and-rematches) | Added configurable lives, act checkpoints, PvP modifiers, presets, and mutual-consent rematches. Protocol 8. |
+| [0.5.5](#055--combat-cleanup-and-race-statistics) | Corrected combat-room cleanup, bounded checkpoint acknowledgments, preserved terminal race statistics, and adjusted preparation focus. |
+| [0.5.4](#054--native-results-direct-ip-and-card-pools) | Added native-styled results, revised Windows Direct IP, and excluded cooperative-only cards from Progressive Duel. |
+| [0.5.3](#053--match-hud-and-mode-screens) | Added compact HUD, expandable match information, illustrated mode screens, and Windows Direct IP entry. |
+| [0.5.2](#052-experimental--duel-completion-character-pools-and-hud) | Fixed lethal turn cleanup, introduced character-specific duel preparation, and improved HUD and skin facing. Protocol 7. |
+| [0.5.1](#051-experimental--native-pvp-with-acquired-and-constructed-decks) | Integrated native PvP series and constructed deck pools. Protocol 6. |
+| [0.5.0](#050-experimental--native-two-player-combat-proof) | Demonstrated native two-player combat and fixed independent-run lifecycle. Protocol 5. |
+| [0.4.4](#044-experimental--illustrated-mode-cards-and-match-setup) | Added illustrated mode cards, match configuration, and negotiated join flow. |
+| [0.4.3](#043-experimental--dedicated-ui-and-lan-routing) | Added dedicated setup UI and direct Steam/LAN routing. |
+| [0.4.2](#042-experimental--optional-windows-lan-host) | Added optional Windows LAN hosting for desktop and Android. |
+| [0.4.1](#milestone-1--041--startup-recovery) | Recovered startup with Harmony hook and safe initialization fixes. |
+| [0.4.0](#040--experimental-playable-build) | First experimental playable package for STS2 v0.114.0 (historical package). |
+| [0.3.x](#03x--native-combat-integration) | Native card, damage, Block, pile, energy, choice, and private combat integration (reconstructed). |
+| [0.3.0](#030--competitive-game-modes) | Defined the original five competitive modes and Progressive Duel (reconstructed). |
+| [0.2.0](#020--duel-system-development) | Developed initial duel framework and internal Quick Duel testing (reconstructed). |
+| [0.1.0](#010--initial-multiplayer-foundation) | Established multiplayer architecture and independent player runs (reconstructed). |
+
 ## 0.6.2 — PvP power timing and duel fixes
 
 Corrected PvP power expiration, fixed the stuck Go for the Eyes preview by repairing its play action, and made Progressive Duel preparation a shared host setting. Both peers use protocol 9.
