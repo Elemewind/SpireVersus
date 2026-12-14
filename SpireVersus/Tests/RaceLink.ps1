@@ -37,7 +37,7 @@ $offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,88,$true,$false,3,
 $join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
 try {
     $old = [SpireVersus.Network.RaceLobbyMessage]::new()
-    $old.Protocol = 7
+    $old.Protocol = 8
     $b.Handlers.RaceLobbyMessage.Invoke($old,11)
     if ($join.Ready -or !$join.Error) { throw 'Incompatible protocol accepted' }
     $join.Announce()
@@ -84,6 +84,59 @@ try {
 } finally { $offer.Dispose(); $join.Dispose() }
 if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Native duel handlers leaked' }
 'Passed native duel agreement, engine mismatch rejection, unscaled HP and cleanup.'
+
+# Construct the series without entering Godot. Each seat must bind its deck
+# preparation from the same wire agreement, with no later local picker.
+$flags = [Reflection.BindingFlags]'Instance,NonPublic'
+$seriesType = [SpireVersus.Network.RaceAgreement].Assembly.GetType('SpireVersus.Integration.NativeSeries', $true)
+$seriesConstructor = $seriesType.GetConstructors($flags)[0]
+$preparationField = $seriesType.GetField('preparation',$flags)
+$modeField = $preparationField.FieldType.GetField('mode',$flags)
+$runType = [MegaCrit.Sts2.Core.Runs.RunState]
+$solo = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($runType)
+$players = [Collections.Generic.List[MegaCrit.Sts2.Core.Entities.Players.Player]]::new()
+$players.Add([Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject([MegaCrit.Sts2.Core.Entities.Players.Player]))
+$runType.GetField('_players',$flags).SetValue($solo,$players)
+foreach ($method in 1,2,3) {
+    $a.Packets.Clear()
+    $b.Packets.Clear()
+    $offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,[ulong](100+$method),$false,$true,1,$false,$null,$method)
+    $join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
+    $left = $right = $null
+    try {
+        $offer.Invite()
+        $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[0].Message,11)
+        $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[0].Message,22)
+        $missing = $a.Packets[1].Message.PSObject.Copy()
+        $missing.Preparation = 0
+        $b.Handlers.RaceLobbyMessage.Invoke($missing,11)
+        if ($join.Session -ne 0 -or !$join.Error) { throw 'Guest accepted the former local chooser' }
+        $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[1].Message,11)
+        $changed = $b.Packets[1].Message.PSObject.Copy()
+        $changed.Preparation = $method % 3 + 1
+        $a.Handlers.RaceLobbyMessage.Invoke($changed,22)
+        if ($offer.Ready -or !$offer.Error) { throw 'Host accepted a different guest method' }
+        $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[1].Message,22)
+        $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[2].Message,11)
+        if (!$offer.Ready -or !$join.Ready -or $offer.Preparation -ne $method -or $join.Preparation -ne $method) {
+            throw 'Progressive Duel preparation was not agreed'
+        }
+        $left = $seriesConstructor.Invoke([object[]]@($a.Proxy,[ulong]22,$offer,$null,$solo))
+        $right = $seriesConstructor.Invoke([object[]]@($b.Proxy,[ulong]11,$join,$null,$solo))
+        foreach ($series in $left,$right) {
+            if ([int]$modeField.GetValue($preparationField.GetValue($series)) -ne $method) {
+                throw 'Series did not use the shared preparation method'
+            }
+        }
+    } finally {
+        if ($null -ne $left) { $left.Dispose() }
+        if ($null -ne $right) { $right.Dispose() }
+        $offer.Dispose()
+        $join.Dispose()
+    }
+    if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Progressive preparation handlers leaked' }
+}
+'Passed negotiated Drafted, Constructed, and Randomized preparation on both seats, with missing and mismatched choices rejected.'
 
 foreach ($step in 'Build','Armed','Result') {
     $packet = [SpireVersus.Network.CheckpointReady]::new()

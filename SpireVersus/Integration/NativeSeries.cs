@@ -34,7 +34,6 @@ namespace SpireVersus.Integration
         internal int RoundNumber => series.Winner >= 0 ? series.Round : series.Round + 1;
         internal int LocalLives => series.Lives(seat);
         internal int OpponentLives => series.Lives(1-seat);
-        internal DuelPreparation? PreparationMethod => preparation?.Method;
         // Receive already filters sender and session. A buffered build can arrive before
         // the local deck is ready. Its header must still describe this exact checkpoint.
         internal bool PeerReady => !Stopped && !InCombat &&
@@ -62,7 +61,8 @@ namespace SpireVersus.Integration
             bool unreachable = agreement.Checkpoints && mask == 0;
             series = new CheckpointSeries(agreement.Rules.StartingLives, (int)(session & 1), mask);
             if (agreement.Progressive)
-                preparation = new ProgressiveDuel(solo.Players.Single(), surface, text => Status = text);
+                preparation = new ProgressiveDuel(solo.Players.Single(), surface, text => Status = text,
+                    (DuelPreparation)agreement.Preparation);
             net.RegisterMessageHandler<CheckpointReady>(Receive);
             if (unreachable) Stop("Match interrupted · No selected checkpoint exists in this run");
         }
@@ -109,7 +109,7 @@ namespace SpireVersus.Integration
             stop.Token.ThrowIfCancellationRequested();
         }
 
-        internal async Task Arrive(DuelPreparation mode = DuelPreparation.ChooseInLobby)
+        internal async Task Arrive()
         {
             if (Stopped) return;
             try
@@ -119,7 +119,7 @@ namespace SpireVersus.Integration
                 {
                     NMapScreen.Instance.SetTravelEnabled(false);
                     NMapScreen.Instance.Close(false);
-                    await preparation.Prepare(mode);
+                    await preparation.Prepare();
                 }
                 do
                 {

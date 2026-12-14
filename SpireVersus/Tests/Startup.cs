@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Transform2D = Godot.Transform2D;
 using Vector2 = Godot.Vector2;
 using MegaCrit.Sts2.Core.Models.CardPools;
+using MegaCrit.Sts2.Core.Models.Cards;
+using MegaCrit.Sts2.Core.Models.Powers;
 using System.Runtime.CompilerServices;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions;
@@ -32,7 +34,7 @@ using SpireVersus.Integration;
 internal static class StartupTest
 {
     private const string Owner = "SpireVersus.Race";
-    private sealed record Registration(Type TargetType, string Target, string PatchType, string Patch, bool Prefix);
+    private sealed record Registration(Type TargetType, string Target, string PatchType, string Patch, bool? Prefix);
 
     private static IEnumerable<Registration> ExpectedHooks()
     {
@@ -51,6 +53,14 @@ internal static class StartupTest
         yield return new(typeof(RunManager), "EnterNextAct", "RaceController", "EnterNextAct", true);
         yield return new(typeof(RunManager), "SetStartedWithNeowFlag", "RaceController", "PreparationMap", false);
         yield return new(typeof(RunManager), "OnEnded", "RaceController", "Ended", true);
+
+        var eyesPlay = AccessTools.DeclaredMethod(typeof(GoForTheEyes), "OnPlay");
+        var eyesStateMachine = eyesPlay.GetCustomAttribute<AsyncStateMachineAttribute>().StateMachineType;
+        yield return new(eyesStateMachine, "MoveNext", "NativeDuel", "EyesIntentTranspiler", null);
+        yield return new(typeof(GoForTheEyes), "get_ShouldGlowGoldInternal", "NativeDuel", "EyesGlow", true);
+        foreach (var power in new[] { typeof(IntangiblePower), typeof(TemporaryThornsPower),
+            typeof(WeakPower), typeof(FrailPower), typeof(VulnerablePower) })
+            yield return new(power, "AfterSideTurnEnd", "NativeDuel", "MapDuelPowerBoundary", true);
 
         foreach (var (type, target, patch, prefix) in new (Type, string, string, bool)[]
         {
@@ -112,7 +122,8 @@ internal static class StartupTest
         foreach (var method in Harmony.GetAllPatchedMethods())
         {
             var info = Harmony.GetPatchInfo(method);
-            foreach (var (patches, prefix) in new[] { (info.Prefixes, true), (info.Postfixes, false) })
+            foreach (var (patches, prefix) in new[]
+                { (info.Prefixes, (bool?)true), (info.Postfixes, (bool?)false), (info.Transpilers, (bool?)null) })
                 foreach (var patch in patches.Where(p => p.owner == Owner))
                 {
                     if (patch.PatchMethod.DeclaringType.Assembly != typeof(RaceController).Assembly)
@@ -203,7 +214,7 @@ internal static class StartupTest
                 Read(selected, "GameMode").ToString() != (i is 1 or 3 ? "Blitz" : "Standard") ||
                 (bool)Read(selected, "Checkpoints") != (i is 2 or 3) || (bool)Read(selected, "Progressive") != (i == 4) ||
                 Read(snapshot, "Transport").ToString() != "Lan" || (byte)Read(snapshot, "HpMultiplier") != (i < 2 ? 1 : 3) ||
-                Read(snapshot, "Preparation").ToString() != (i == 4 ? "Constructed" : "ChooseInLobby"))
+                Read(snapshot, "Preparation").ToString() != (i == 4 ? "Constructed" : "None"))
                 throw new InvalidOperationException($"Incorrect route or settings for {name}.");
 
             string Summary(bool lan, string address) => (string)mode.GetMethod("LobbySummary")
@@ -316,6 +327,7 @@ internal static class StartupTest
                     }
                 }
             }
+            VerifyArenaPowersAndEyes(type, arena, state, players, bodies);
             var turnType = AccessTools.Field(type, "Turn").GetValue(null) as Type;
             var check = AccessTools.Method(typeof(CombatManager), "CheckWinCondition", new[] { turnType });
             var manager = Shell<CombatManager>();
@@ -378,6 +390,87 @@ internal static class StartupTest
         finally { active.SetValue(null, null); }
         if (!Accept(1, 12)) throw new InvalidOperationException("Native guard leaked outside the duel.");
         Console.WriteLine("Passed native allegiance, both starters, alternating and bonus turns, sender and completion guards with inert fixtures.");
+    }
+
+    private static void VerifyArenaPowersAndEyes(Type duel, object arena, CombatState state,
+        List<Player> players, List<Creature> creatures)
+    {
+        var actor = AccessTools.Field(duel, "actor");
+        var ended = AccessTools.Field(duel, "ended");
+        var activeTurn = AccessTools.Field(duel, "activeTurn");
+        var map = AccessTools.Method(duel, "MapDuelPowerBoundary");
+        var eyes = AccessTools.Method(duel, "TryGetEyesDuelIntent");
+        var hp = AccessTools.Field(typeof(Creature), "_currentHp");
+        var combat = AccessTools.Field(typeof(Creature), "<CombatState>k__BackingField");
+        CombatSide Boundary(PowerModel power, CombatSide side)
+        {
+            var args = new object[] { power, side };
+            map.Invoke(null, args);
+            return (CombatSide)args[1];
+        }
+        (bool HandlesTarget, bool MayAttack) Intent(Creature target)
+        {
+            var args = new object[] { target, false };
+            return ((bool)eyes.Invoke(null, args), (bool)args[1]);
+        }
+
+        foreach (int owner in new[] { 0, 1 })
+        {
+            int rival = 1 - owner;
+            foreach (var (powerType, source, waitsForRival) in new[]
+            {
+                (typeof(IntangiblePower), owner, true),
+                (typeof(ChoBarbsPower), owner, true),
+                (typeof(WeakPower), rival, false),
+                (typeof(FrailPower), rival, false),
+                (typeof(VulnerablePower), rival, false),
+                (typeof(VulnerablePower), owner, true)
+            })
+            {
+                var power = (PowerModel)RuntimeHelpers.GetUninitializedObject(powerType);
+                AccessTools.Field(typeof(AbstractModel), "<IsMutable>k__BackingField").SetValue(power, true);
+                AccessTools.Field(typeof(PowerModel), "_owner").SetValue(power, creatures[owner]);
+                AccessTools.Field(typeof(PowerModel), "_applier").SetValue(power, creatures[source]);
+                actor.SetValue(arena, players[owner]);
+                if (Boundary(power, CombatSide.Player) != (waitsForRival ? CombatSide.Player : CombatSide.Enemy) ||
+                    Boundary(power, CombatSide.Enemy) != CombatSide.Player)
+                    throw new Exception($"Incorrect {powerType.Name} timing on the owner or empty enemy turn.");
+                actor.SetValue(arena, players[rival]);
+                if (Boundary(power, CombatSide.Player) != (waitsForRival ? CombatSide.Enemy : CombatSide.Player))
+                    throw new Exception($"Incorrect {powerType.Name} timing on the rival turn.");
+
+                combat.SetValue(creatures[owner], null);
+                if (Boundary(power, CombatSide.Enemy) != CombatSide.Enemy)
+                    throw new Exception($"{powerType.Name} changed an out-of-arena turn boundary.");
+                combat.SetValue(creatures[owner], state);
+                ended.SetValue(arena, true);
+                if (Boundary(power, CombatSide.Enemy) != CombatSide.Enemy)
+                    throw new Exception($"{powerType.Name} changed a boundary after the arena ended.");
+                ended.SetValue(arena, false);
+            }
+
+            actor.SetValue(arena, players[owner]);
+            hp.SetValue(creatures[rival], 3);
+            if (Intent(creatures[rival]) != (true, true))
+                throw new Exception("Go for the Eyes missed a living PvP target.");
+            hp.SetValue(creatures[rival], 0);
+            if (Intent(creatures[rival]) != (true, false))
+                throw new Exception("Lethal Go for the Eyes must finish without applying Weak.");
+            ended.SetValue(arena, true);
+            if (Intent(creatures[rival]) != (true, false))
+                throw new Exception("A finishing card action must skip the absent intent of a defeated player.");
+            ended.SetValue(arena, false);
+            combat.SetValue(creatures[rival], null);
+            if (Intent(creatures[rival]).HandlesTarget)
+                throw new Exception("Go for the Eyes intercepted a target outside the arena.");
+            combat.SetValue(creatures[rival], state);
+        }
+        var savedTurn = activeTurn.GetValue(arena);
+        activeTurn.SetValue(arena, null);
+        if (Intent(creatures[1]).HandlesTarget)
+            throw new Exception("An armed arena must not intercept Go for the Eyes before combat starts.");
+        activeTurn.SetValue(arena, savedTurn);
+        Console.WriteLine("Passed both-seat PvP power boundaries, inactive and foreign-context guards, and living/lethal Go for the Eyes target routing.");
     }
 
     private static void VerifyPreparationAndFacing()

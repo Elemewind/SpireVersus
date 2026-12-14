@@ -1,4 +1,4 @@
-# Install Spire Versus 0.6.1 experimental
+# Install Spire Versus 0.6.2 experimental
 
 Created and maintained by **Marsh**.
 
@@ -6,9 +6,9 @@ Use Slay the Spire 2 **v0.114.0 (a7b9a9c0)** and the same Spire Versus ZIP on bo
 
 ## Prepare a Progressive Duel deck
 
-Choose **Progressive Duel → Constructed → Create Lobby**. After both players ready up, the guest can choose Constructed too. Choose eight cards and a starting relic. Constructed shows cards from your own character. Drafted gives you eight picks of one card from three. Randomized keeps a basic Attack and Skill when available and fills the other slots automatically. Between-round card offers also come from your character’s pool. Cards marked multiplayer-only by the game are excluded from Progressive Duel preparation and rewards. If you still need a direct enemy target on the last pick, the selection narrows to those cards. Some special cards require specific characters, resources or combat conditions.
+Choose **Progressive Duel**, set **Deck preparation**, then select **Create Lobby**. The host’s method applies to both players. Drafted is the default and gives each player eight picks of one card from three. Constructed lets each player choose eight cards from their own character’s pool. Drafted and Constructed let each player choose a starting relic. Randomized rolls an eight-card deck and starting relic for each player independently. The roll keeps a basic Attack and Skill when available. Between-round card offers use the player’s own pool. Cooperative-only cards stay out of preparation and rewards. If you still need a direct enemy target on the last pick, the selection narrows to those cards.
 
-Standard PvP and Blitz PvP use your acquired deck at act checkpoints. The character's PvE build stays separate from combat copies. All three modes use the game's combat engine. **Starter fight** is a separate single-fight test using starter decks and normal HP. Install 0.6.1 on both devices. This build uses protocol 8.
+Standard PvP and Blitz PvP use your acquired deck at act checkpoints. The character's PvE build stays separate from combat copies. All three modes use the game's combat engine. **Starter fight** is a separate single-fight test using starter decks and normal HP. Install 0.6.2 on both devices. This build uses protocol 9.
 
 ## Custom rules
 
@@ -35,7 +35,7 @@ A Windows guest installs the same build and opens **Multiplayer → Join**. For 
 1. In the launcher, select the **v0.114.0 public-beta** game payload and its full **v0.114.0** compatibility target. Keep the launcher's built-in local LAN multiplayer patch enabled in **Extra Settings → System**.
 2. With the game closed, use the launcher's **Mods → Import Mod** and select the same ZIP. Enable Spire Versus in the launch profile that uses the v0.114.0 payload, and keep only one version installed. Neither device needs a separate LAN mod.
 3. Connect the phone to the laptop's local network. In the game, choose **Multiplayer → Join** to open **Join LAN Game**. Enter the laptop's IPv4 address and port **33771**, then join. The host's mode and settings arrive automatically.
-4. Confirm both screens show Progressive Duel, choose characters and ready up. Choose **Constructed** after embark to browse your character’s cards.
+4. Confirm both screens show Progressive Duel and the same preparation method. Choose characters and ready up. If the host selected **Constructed**, each player can browse their own character’s pool after embark.
 
 If the game reports a version or mod mismatch, check both payloads and enabled mods. For the first test, keep matching gameplay mods and leave the launcher's extra LAN compatibility mod names empty. A timeout before character selection usually warrants checking the host address, UDP port, and whether the Wi-Fi network allows devices to reach each other.
 

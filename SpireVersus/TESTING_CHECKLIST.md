@@ -1,4 +1,13 @@
-# Native PvP gameplay test for 0.6.1
+# Native PvP gameplay test for 0.6.2
+
+## Combat and shared preparation
+
+1. Test once with each player hosting. Gain one stack of Intangible, end turn and have the opponent deal damage. Verify that damage is capped during the opponent’s attack window and the stack expires after that player ends turn. Repeat with multiple stacks and an extra turn. Compare amounts and HP on both peers.
+2. Test permanent Thorns and temporary Thorns separately. Confirm permanent Thorns survive both turns, temporary Thorns survive the owner’s end turn and expire after the rival’s turn, and each eligible attack triggers the native reaction once. Include a blocked hit and a non-attack source of damage.
+3. Apply Weak, Vulnerable and Frail and compare expiration on both peers. Also check temporary Strength and Dexterity, Block, Poison, Artifact and a relic-triggered effect. Record power counts before and after each turn.
+4. Play Go for the Eyes repeatedly as host and guest, including a lethal hit. Confirm one attack per play, Weak on a surviving opposing player and no leftover card preview on either screen. In PvE, verify the card still distinguishes an attacking intent from a non-attacking intent.
+5. Host Progressive Duel in Drafted, then Randomized, then Constructed. Check that both lobbies show the selected method and the guest never gets a method picker. Compare eight-card decks, starting relic handling and character pools without expecting identical decks. Load a preset from 0.6.1 that used the old default and check that it now selects Drafted.
+6. Finish consecutive rounds and try a rematch. Disconnect during a duel and during preparation. After returning to the menu, launch vanilla single-player and co-op, Standard Race, and Blitz Race. Check that PvE power expiration, card effects and enemy behavior retain their native timing. Repeat one Standard or Blitz PvP checkpoint through the return to PvE.
 
 ## Configuration and navigation
 
@@ -14,7 +23,7 @@
 2. Check remote cursors in the lobby, independent exploration, preparation, active duel, and resumed map. Keep the pointer stationary during one transition. Check for ghost cursors after a second match and confirm normal cursors in vanilla co-op.
 3. Try each modifier separately, then together. Use a timed turn with a mandatory card choice still open at expiry. Confirm both peers display the same active seat, the choice can finish, and exactly one end-turn action resolves. Test extra energy on consecutive and bonus turns, manual potions and Fairy in a Bottle inside and outside PvP.
 4. Win, lose and draw. Accept rematch in either order and simultaneously. Change both characters, check fresh decks, scores and lives, and play a second rematch. Repeat with one player declining or disconnecting during the vote and during lobby handoff. Starter fight and interrupted matches should offer menu return only.
-5. Save two named configurations, overwrite, rename and delete one. Switch modes, restart the game and reload the other. Confirm settings remain editable, the opponent still chooses their own deck preparation, and a fresh installation starts on Steam.
+5. Save two named configurations, overwrite, rename and delete one. Switch modes, restart the game and reload the other. Confirm settings remain editable, the negotiated preparation method applies to both players, and a fresh installation starts on Steam.
 6. Repeat the original Windows Direct IP failure/retry and Android connection checks below. Test basic gameplay and the mod UI at phone resolution.
 
 ## Stability retest
@@ -50,7 +59,7 @@
 
 ## General gameplay
 
-1. Install the same build on Windows and Android. Host **Progressive Duel → Constructed → LAN / Direct IP → Create Lobby**. Join the displayed IPv4 address on UDP 33771. Ready both players and choose Constructed on the guest.
+1. Install the same build on Windows and Android. Host **Progressive Duel** with **Constructed** deck preparation and **LAN / Direct IP**. Join the displayed IPv4 address on UDP 33771. Ready both players and confirm both enter Constructed preparation.
 2. Pick eight cards each. Include a basic attack, Block, a power, a card with a choice and a card that generates another card. Pick a relic. Confirm both players reach the native combat room and see their own hand.
 3. Check immediate damage, Block, active player, energy, draw, discard, generated cards and powers on both devices. Try an extra turn and a reshuffle. Record card names and character combinations for any failures.
 4. Finish a round. Confirm one life is lost, the next starter alternates and each player can add or upgrade a card. Look for the chosen reward in the next combat. Play to elimination and return to the menu. Repeat with Drafted and Randomized.
@@ -73,7 +82,7 @@ Check the top-right HUD on both devices during a turn change, a bonus turn, roun
 2. **Mode cards and configuration.** Check the five illustrated cards appear in order at fullscreen and the window size from the earlier screenshots. There should be no settings on the card screen. Open each card, check its illustration and readable rules, then use Back. Test mouse and keyboard or controller focus. Check that only duel modes offer Duel HP, and only Progressive Duel offers deck preparation. The configuration screen should contain no guest IP fields.
 3. **LAN listener and lobby.** Select **LAN / Direct IP**, go Back to the cards, and choose Blitz Race. Confirm the connection selection carried over and select **Create Lobby**. Verify there is only a small text caption, with the join address and no Steam Invite button. Check that the native artwork, header, roster and ready controls are unchanged. Confirm `Get-NetUDPEndpoint -LocalPort 33771` reports the socket, then back out and check it closes. A busy port should show an error and stay on configuration.
 4. **Windows to Android.** Use **Create Lobby** for a race. Check player count, same-seed embark, and progress on both HUDs. Verify Standard and Blitz both avoid the disposed lobby exception.
-5. **Progressive Duel.** Choose a starting preparation in the host's setup screen. Confirm it applies to the host while the guest gets their own preparation choice.
+5. **Progressive Duel.** Choose a starting method in the host’s setup screen. Verify both lobbies show it and both players enter that method after readying up.
 6. **Guest routes.** For a Steam lobby, check that the native Invite control and the guest's friend list still work. For Windows LAN, guest joins from **Multiplayer → Join → Direct IP**. Android guests use the launcher's standard Join flow. Confirm neither guest has to choose the host's mode.
 
 Report the mode, whether the host or guest was affected, what each screen showed, and the first relevant error or log excerpt. Graphical and live multiplayer tests are pending.

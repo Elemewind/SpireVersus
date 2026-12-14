@@ -125,8 +125,8 @@ namespace SpireVersus.Integration
             var prep = VersusUi.Column(3);
             preparationGroup = prep;
             modeSettings.AddChild(prep);
-            preparation = VersusSettingControls.Stepper(prep, "Your deck", 0, 3,
-                value => value == 0 ? "Choose later" : ((DuelPreparation)value).ToString(),
+            preparation = VersusSettingControls.Stepper(prep, "Deck preparation", (int)DuelPreparation.Drafted,
+                (int)DuelPreparation.Randomized, value => ((DuelPreparation)value).ToString(),
                 value =>
                 {
                     options.Preparation = (DuelPreparation)value;
@@ -219,15 +219,14 @@ namespace SpireVersus.Integration
         {
             RefreshRuleControls();
             health.ShowValue(options.HpMultiplier);
-            preparation.ShowValue((int)options.Preparation);
+            if (options.Mode.Progressive) preparation.ShowValue((int)options.Preparation);
             preparationHint.Text = options.Preparation switch
             {
-                DuelPreparation.Drafted => "Pick one of three cards eight times.",
-                DuelPreparation.Constructed => "Choose eight cards from your character’s pool.",
-                DuelPreparation.Randomized => "Roll an eight-card deck and a starting relic.",
-                _ => "Choose your deck preparation after character selection."
+                DuelPreparation.Drafted => "Both players draft eight cards and choose a starting relic.",
+                DuelPreparation.Constructed => "Both players choose eight character cards and a starting relic.",
+                DuelPreparation.Randomized => "Both players roll an eight-card deck and a starting relic.",
+                _ => ""
             };
-            preparationHint.Text += " Your opponent chooses their own method.";
             bool direct = options.Transport == VersusTransport.Lan;
             steam.SetPressedNoSignal(!direct);
             lan.SetPressedNoSignal(direct);
@@ -250,7 +249,7 @@ namespace SpireVersus.Integration
             try
             {
                 var host = options.ForHost();
-                if (native) host = host with { NativeDuel = true, HpMultiplier = 1, Preparation = DuelPreparation.ChooseInLobby,
+                if (native) host = host with { NativeDuel = true, HpMultiplier = 1, Preparation = DuelPreparation.None,
                     Rules = host.Rules with { StartingLives = 3, CheckpointMask = 7 } };
                 await VersusMenu.CreateLobby(host, loading, stack);
             }

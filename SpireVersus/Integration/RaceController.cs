@@ -149,6 +149,8 @@ namespace SpireVersus.Integration
             string caption = mode.LobbySummary(lan, hp, lobbyAddress, (hostOptions?.Rules ?? agreement.Rules).StartingLives);
             if (hostOptions?.NativeDuel == true || agreement?.NativeDuel == true)
                 caption = "Native duel · One fight · Vanilla HP\n" + (lan ? "LAN " + lobbyAddress : "Steam");
+            else if (mode.Progressive)
+                caption += $"\nDeck preparation · {hostOptions?.Preparation ?? (DuelPreparation)agreement.Preparation}";
             displayedLobbyError = agreement?.Error;
             lobbyLabel = VersusUi.Text(displayedLobbyError ?? caption, 22);
             lobbyLabel.Name = "SpireVersusMatchSummary";
@@ -180,8 +182,7 @@ namespace SpireVersus.Integration
             ulong session = service.Type == NetGameType.Host ? NewSession() : 0;
             agreement = new RaceAgreement(service, opponent, session, hostOptions?.Mode.Checkpoints == true,
                 hostOptions?.Mode.Progressive == true, hostOptions?.HpMultiplier ?? 1, hostOptions?.NativeDuel == true,
-                hostOptions?.Rules, (byte)(hostOptions?.NativeDuel == true ? DuelPreparation.ChooseInLobby :
-                    hostOptions?.Preparation ?? DuelPreparation.ChooseInLobby));
+                hostOptions?.Rules, (byte)(hostOptions?.Preparation ?? DuelPreparation.None));
             agreement.Agreed += RefreshLobby;
             if (service.Type == NetGameType.Host) agreement.Invite();
             retry = 1;
@@ -221,7 +222,8 @@ namespace SpireVersus.Integration
             var mode = VersusMode.FromLobby(lobby.GameMode, agreement.Checkpoints, agreement.Progressive);
             details = new MatchDetails(mode, service.Platform == PlatformType.None, lobbyAddress, players.Count,
                 agreement.HpMultiplier, players.Single(p => p.NetId == service.NetId).Character,
-                players.Single(p => p.NetId == opponent).Character, agreement.NativeDuel, agreement.Rules);
+                players.Single(p => p.NetId == opponent).Character, agreement.NativeDuel, agreement.Rules,
+                (DuelPreparation)agreement.Preparation);
             if (agreement.NativeDuel)
             {
                 shouldSave = false;
@@ -284,7 +286,7 @@ namespace SpireVersus.Integration
             if (service is INetHostGameService host) host.ClientDisconnected += OnPeerLeft;
             service.SetBufferMessages(false);
             if (agreement.Progressive)
-                crossing = checkpoints.Arrive(service.Type == NetGameType.Host ? (DuelPreparation)agreement.Preparation : DuelPreparation.ChooseInLobby);
+                crossing = checkpoints.Arrive();
             RefreshStatus();
             RemoveLobbyLabel();
             lobbyScreen = null;
@@ -358,7 +360,7 @@ namespace SpireVersus.Integration
             hud.Display(new HudState(title, message,
                 exploration ? $"Act {peer.OpponentAct + 1} · Floor {peer.OpponentFloor}" : null,
                 exploration ? peer.OpponentHp : 0, exploration ? peer.OpponentMaxHp : 0,
-                checkpoints?.LocalLives, checkpoints?.OpponentLives, checkpoints?.PreparationMethod, connection));
+                checkpoints?.LocalLives, checkpoints?.OpponentLives, connection));
         }
 
         private static void OnPeerLeft(ulong peer, NetErrorInfo info)

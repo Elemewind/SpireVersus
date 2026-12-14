@@ -37,6 +37,15 @@ try {
     if ($options.Rules -ne [SpireVersus.Network.MatchRules]::Default) { throw 'Overwrite failed' }
     InvokeMember $store Delete @('renamed')
     if (InvokeMember $store Names) { throw 'Delete failed' }
+    InvokeMember $store Restore @($options,$modes[4])
+    if ($options.Preparation.ToString() -ne 'Drafted') { throw 'Fresh Progressive Duel default' }
+    [IO.File]::WriteAllText($path,'{"Schema":1,"LastUsed":{"ProgressiveDuel":{"Mode":"ProgressiveDuel","Preparation":0}},"Presets":{"legacy":{"Mode":"ProgressiveDuel","Preparation":0},"explicit":{"Mode":"ProgressiveDuel","Preparation":3}}}')
+    InvokeMember $store Restore @($options,$modes[4])
+    if ($options.Preparation.ToString() -ne 'Drafted') { throw 'Legacy last-used preparation was not migrated' }
+    InvokeMember $store Load @('legacy',$options)
+    if ($options.Preparation.ToString() -ne 'Drafted') { throw 'Legacy preset preparation was not migrated' }
+    InvokeMember $store Load @('explicit',$options)
+    if ($options.Preparation.ToString() -ne 'Randomized') { throw 'Explicit preset preparation was lost' }
     foreach ($bad in '{','{"Schema":99}') {
         [IO.File]::WriteAllText($path,$bad)
         $options.Rules = $rules
@@ -49,7 +58,7 @@ try {
     if ([IO.File]::Exists($path+'.lock')) { [IO.File]::Delete($path+'.lock') }
     if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir) }
 }
-'Passed native configuration model, named preset CRUD, per-mode memory, missing, malformed and future schema files.'
+'Passed configuration, named preset CRUD, per-mode memory, legacy preparation migration, and invalid settings files.'
 
 $tick = [SpireVersus.Network.TurnClockMessage]::new()
 $tick.Arena = 31

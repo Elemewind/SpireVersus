@@ -10,13 +10,14 @@ using SpireVersus.Network;
 namespace SpireVersus.Integration
 {
     internal sealed record MatchDetails(VersusMode Mode, bool Lan, string HostAddress, int PlayerCount,
-        int Multiplier, CharacterModel LocalCharacter, CharacterModel Opponent, bool Starter, MatchRules Rules)
+        int Multiplier, CharacterModel LocalCharacter, CharacterModel Opponent, bool Starter, MatchRules Rules,
+        DuelPreparation Preparation)
     {
         internal static string Copyable(string address) =>
             !string.IsNullOrWhiteSpace(address) && IPEndPoint.TryParse(address, out var endpoint) && endpoint.Port == VersusLanHost.Port
                 ? address : null;
 
-        internal string Describe(DuelPreparation? preparation, string connection)
+        internal string Describe(string connection)
         {
             var lines = new List<string> { Starter ? "Progressive Duel · Starter fight" : Mode.Title,
                 $"{(Lan ? "LAN" : "Steam")} · {connection}", $"{PlayerCount} players at embark" };
@@ -29,16 +30,15 @@ namespace SpireVersus.Integration
                 if (Rules.NoPotions) lines.Add("No potions during PvP");
                 if (Rules.ExtraEnergy > 0) lines.Add($"+{Rules.ExtraEnergy} energy each PvP turn");
                 if (Rules.TurnSeconds > 0) lines.Add($"{Rules.TurnSeconds}s PvP turns");
-                if (!Starter && Mode.Progressive && preparation is DuelPreparation method && method != DuelPreparation.ChooseInLobby)
-                    lines.Add($"Your deck · {method}");
+                if (!Starter && Mode.Progressive)
+                    lines.Add($"Deck preparation · {Preparation}");
             }
             return string.Join("\n", lines);
         }
     }
 
     internal sealed record HudState(string Heading, string Status, string Location = null, int Hp = 0,
-        int MaxHp = 0, int? LocalLives = null, int? OpponentLives = null,
-        DuelPreparation? Preparation = null, string Connection = "Connected")
+        int MaxHp = 0, int? LocalLives = null, int? OpponentLives = null, string Connection = "Connected")
     {
         internal static string Activity(RunStatus status) => status switch {
             RunStatus.AtCheckpoint => "At checkpoint", RunStatus.Finished => "Finished",
@@ -222,7 +222,7 @@ namespace SpireVersus.Integration
                 string text when text.StartsWith("Opponent’s turn", StringComparison.Ordinal) => new Color(1,.80f,.51f),
                 _ => VersusUi.Cream
             });
-            detailsText.Text = match.Describe(state.Preparation, state.Connection);
+            detailsText.Text = match.Describe(state.Connection);
         }
     }
 }

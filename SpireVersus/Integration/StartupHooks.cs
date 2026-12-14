@@ -9,7 +9,7 @@ namespace SpireVersus.Integration
     internal sealed class StartupHooks
     {
         private readonly Harmony harmony;
-        private readonly List<(MethodInfo Target, MethodInfo Callback, bool Prefix)> hooks = new();
+        private readonly List<(MethodInfo Target, MethodInfo Callback, HarmonyPatchType Kind)> hooks = new();
 
         public StartupHooks(Harmony harmony) => this.harmony = harmony;
 
@@ -25,12 +25,18 @@ namespace SpireVersus.Integration
             return methods[0];
         }
 
-        public void Add(MethodInfo target, Type patchType, string callback, bool prefix)
+        public void Add(MethodInfo target, Type patchType, string callback, bool prefix) =>
+            AddHook(target, patchType, callback, prefix ? HarmonyPatchType.Prefix : HarmonyPatchType.Postfix);
+
+        public void AddTranspiler(MethodInfo target, Type patchType, string callback) =>
+            AddHook(target, patchType, callback, HarmonyPatchType.Transpiler);
+
+        private void AddHook(MethodInfo target, Type patchType, string callback, HarmonyPatchType kind)
         {
             var patch = RequireDeclared(patchType, callback, method => method.IsStatic);
             if (hooks.Any(hook => hook.Target == target && hook.Callback == patch))
                 throw new InvalidOperationException($"Duplicate startup hook {patch.Name} on {target.DeclaringType.FullName}.{target}.");
-            hooks.Add((target, patch, prefix));
+            hooks.Add((target, patch, kind));
         }
 
         public void Apply()
@@ -44,13 +50,16 @@ namespace SpireVersus.Integration
             }
 
             var attempted = new HashSet<MethodInfo>();
-            foreach (var (target, callback, prefix) in hooks)
+            foreach (var (target, callback, kind) in hooks)
             {
                 attempted.Add(target);
                 try
                 {
                     var patch = new HarmonyMethod(callback);
-                    harmony.Patch(target, prefix: prefix ? patch : null, postfix: prefix ? null : patch);
+                    harmony.Patch(target,
+                        prefix: kind == HarmonyPatchType.Prefix ? patch : null,
+                        postfix: kind == HarmonyPatchType.Postfix ? patch : null,
+                        transpiler: kind == HarmonyPatchType.Transpiler ? patch : null);
                 }
                 catch (Exception error)
                 {
