@@ -29,14 +29,17 @@ namespace SpireVersus.Integration
         private readonly CancellationTokenSource lifetime = new();
         private Control choicePanel;
         private IOverlayScreen activeOverlay;
-        internal DuelPreparation? Method { get; private set; }
+        private readonly DuelPreparation mode;
         private bool closed;
 
-        internal ProgressiveDuel(Player player, Control surface, Action<string> status)
+        internal ProgressiveDuel(Player player, Control surface, Action<string> status, DuelPreparation mode)
         {
+            if (mode is not (DuelPreparation.Drafted or DuelPreparation.Constructed or DuelPreparation.Randomized))
+                throw new ArgumentOutOfRangeException(nameof(mode), "Progressive Duel needs a negotiated preparation method.");
             this.player = player;
             this.surface = surface;
             this.status = status;
+            this.mode = mode;
         }
 
         private async Task<int> Choose(string title, string hint, params string[] options)
@@ -160,12 +163,9 @@ namespace SpireVersus.Integration
             player.Deck.AddInternal(card, player.Deck.Cards.Count, true);
         }
 
-        internal async Task Prepare(DuelPreparation mode)
+        internal async Task Prepare()
         {
-            if (mode == DuelPreparation.ChooseInLobby)
-                mode = (DuelPreparation)(1 + await Choose("Prepare your deck", "Draft one of three each pick, build from your character’s pool, or roll a deck.", "Drafted", "Constructed", "Randomized"));
             if (closed) return;
-            Method = mode;
             var starters = player.Deck.Cards.ToList();
             player.Deck.Clear(true);
             foreach (var relic in player.Relics.ToArray()) player.RemoveRelicInternal(relic, true);

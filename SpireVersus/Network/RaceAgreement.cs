@@ -72,8 +72,8 @@ namespace SpireVersus.Network
             if (!Combat.PvpHealth.Valid(hpMultiplier)) throw new ArgumentOutOfRangeException(nameof(hpMultiplier));
             HpMultiplier = checkpoints || progressive ? hpMultiplier : (byte)1;
             Rules = rules ?? MatchRules.Default;
-            if (!Rules.IsValid(checkpoints, progressive, nativeDuel) || preparation > 3 ||
-                (preparation != 0 && (!progressive || nativeDuel)))
+            if (!Rules.IsValid(checkpoints, progressive, nativeDuel) ||
+                !ValidPreparation(progressive, nativeDuel, preparation))
                 throw new ArgumentException("Invalid Versus match rules.");
             Preparation = preparation;
             Checkpoints = checkpoints;
@@ -105,6 +105,9 @@ namespace SpireVersus.Network
                 Session = id, Step = step, Checkpoints = Checkpoints, Progressive = Progressive,
                 NativeDuel = NativeDuel, HpMultiplier = HpMultiplier, Rules = Rules, Preparation = Preparation }, peer);
 
+        private static bool ValidPreparation(bool progressive, bool nativeDuel, byte preparation) =>
+            progressive && !nativeDuel ? preparation is >= 1 and <= 3 : preparation == 0;
+
         private void Receive(RaceLobbyMessage m, ulong sender)
         {
             if (disposed || sender != peer || Ready) return;
@@ -114,13 +117,20 @@ namespace SpireVersus.Network
                 return;
             }
             if (m.Rules == null || !m.Rules.IsValid(m.Checkpoints, m.Progressive, m.NativeDuel) ||
-                m.Preparation > 3 || (m.Preparation != 0 && (!m.Progressive || m.NativeDuel)))
+                !ValidPreparation(m.Progressive, m.NativeDuel, m.Preparation))
             {
                 Error = "Invalid Versus rules · Recreate the lobby";
                 return;
             }
-            if (m.Step != LobbyStep.Listening && (host || session != 0) &&
-                (Rules != m.Rules || Preparation != m.Preparation)) return;
+            if (m.Step != LobbyStep.Listening && (host || session != 0))
+            {
+                if (Preparation != m.Preparation)
+                {
+                    Error = "Versus deck preparation mismatch · Recreate the lobby";
+                    return;
+                }
+                if (Rules != m.Rules) return;
+            }
             if (m.NativeDuel && (!m.Progressive || m.Checkpoints || m.HpMultiplier != 1)) return;
             if (m.Step != LobbyStep.Listening && (host || session != 0) && m.NativeDuel != NativeDuel) return;
             if (!Combat.PvpHealth.Valid(m.HpMultiplier) || (!m.Checkpoints && !m.Progressive && m.HpMultiplier != 1)) return;

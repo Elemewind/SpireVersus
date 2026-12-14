@@ -9,7 +9,7 @@ namespace SpireVersus.Integration
 {
     // Store stable mode keys and rule values only. Lobby and game objects never enter the file.
     internal sealed record SavedSettings(string Mode, VersusTransport Transport = VersusTransport.Steam,
-        byte HpMultiplier = 1, DuelPreparation Preparation = DuelPreparation.ChooseInLobby,
+        byte HpMultiplier = 1, DuelPreparation Preparation = DuelPreparation.None,
         byte StartingLives = 3, byte CheckpointMask = 7, bool NoPotions = false, byte ExtraEnergy = 0, byte TurnSeconds = 0)
     {
         internal static SavedSettings Capture(VersusLobbyOptions options)
@@ -26,13 +26,14 @@ namespace SpireVersus.Integration
             if (mode == null || !Enum.IsDefined(Transport) || !Enum.IsDefined(Preparation) ||
                 HpMultiplier is < 1 or > 4 || StartingLives is < 1 or > 10 || CheckpointMask is < 1 or > 7 ||
                 ExtraEnergy > 3 || TurnSeconds is not (0 or 30 or 60 or 90 or 120) ||
-                (!mode.Checkpoints && CheckpointMask != 7) || (!mode.Progressive && Preparation != DuelPreparation.ChooseInLobby) ||
+                (!mode.Checkpoints && CheckpointMask != 7) || (!mode.Progressive && Preparation != DuelPreparation.None) ||
                 (!mode.HasDuel && (HpMultiplier != 1 || StartingLives != 3 || NoPotions || ExtraEnergy != 0 || TurnSeconds != 0)))
                 throw new InvalidDataException("This configuration contains unsupported rules.");
             options.Mode = mode;
             options.Transport = Transport;
             options.HpMultiplier = HpMultiplier;
-            options.Preparation = Preparation;
+            // Schema 1 stored the former per-player method chooser as zero.
+            options.Preparation = mode.ResolvePreparation(Preparation);
             options.Rules = new MatchRules(StartingLives, CheckpointMask, NoPotions, ExtraEnergy, TurnSeconds);
         }
     }

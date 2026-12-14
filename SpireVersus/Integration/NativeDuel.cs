@@ -74,6 +74,7 @@ namespace SpireVersus.Integration
             Add(typeof(MegaCrit.Sts2.Core.Models.Potions.FairyInABottle), "ShouldDie", nameof(FairyDeath), false);
             Add(typeof(PlayerCombatState), "ResetEnergy", nameof(BonusEnergy), false);
             Add(typeof(PlayerCombatState), "AddMaxEnergyToCurrent", nameof(BonusEnergy), false);
+            RegisterPowerTimingHooks(hooks);
             Add(typeof(RunManager), "SetUpNewMultiplayer", nameof(BindRun));
             Add(typeof(RunManager), "CreateRoom", nameof(CreateArena));
             Add(typeof(RunManager), "RemotePlayerDisconnected", nameof(PeerLeft), false);
@@ -91,6 +92,7 @@ namespace SpireVersus.Integration
             Add(typeof(CombatManager), "IsCombatEnding", nameof(KeepArenaOpen));
             hooks.Add(StartupHooks.RequireDeclared(typeof(CombatManager), "CheckWinCondition", Turn),
                 typeof(NativeDuel), nameof(CheckOutcome), true);
+            RegisterConditionalCardHooks(hooks);
         }
 
         private NativeDuel(INetGameService service, ulong opponent, ulong session)

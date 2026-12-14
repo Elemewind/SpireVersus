@@ -4,13 +4,17 @@ using SpireVersus.Network;
 namespace SpireVersus.Integration
 {
     internal enum VersusTransport { Steam, Lan }
-    internal enum DuelPreparation { ChooseInLobby, Drafted, Constructed, Randomized }
+    internal enum DuelPreparation { None, Drafted, Constructed, Randomized }
 
     internal sealed record VersusMode(string Title, string ShortDescription, string Description, VersusArt Art,
         GameMode GameMode, bool Checkpoints = false,
         bool Progressive = false)
     {
         public bool HasDuel => Checkpoints || Progressive;
+
+        internal DuelPreparation ResolvePreparation(DuelPreparation saved) => Progressive
+            ? saved == DuelPreparation.None ? DuelPreparation.Drafted : saved
+            : DuelPreparation.None;
 
         public string LobbySummary(bool lan, byte hpMultiplier, string hostAddress, int startingLives = 3)
         {
@@ -58,7 +62,7 @@ namespace SpireVersus.Integration
         public VersusMode Mode { get; set; } = VersusMode.All[0];
 
         public VersusHostOptions ForHost() => new(Mode, Transport, Mode.HasDuel ? HpMultiplier : (byte)1,
-            Mode.Progressive ? Preparation : DuelPreparation.ChooseInLobby)
+            Mode.ResolvePreparation(Preparation))
             { Rules = Mode.HasDuel ? Rules with { CheckpointMask = Mode.Checkpoints ? Rules.CheckpointMask : (byte)7 } : MatchRules.Default };
     }
 }
