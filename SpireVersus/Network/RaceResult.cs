@@ -4,11 +4,13 @@ using MegaCrit.Sts2.Core.Multiplayer.Transport;
 
 namespace SpireVersus.Network
 {
-    // Only the host adjudicates the first terminal event it observes.
+    public enum RaceStep : byte { Decision, Freeze, Frozen }
     public struct RaceResult : INetMessage
     {
         public ulong Session, Winner;
         public byte Protocol;
+        public RaceStep Step;
+        public uint Revision;
         public bool ShouldBroadcast => false;
         public bool ShouldBuffer => false;
         public NetTransferMode Mode => NetTransferMode.Reliable;
@@ -18,12 +20,14 @@ namespace SpireVersus.Network
             w.WriteByte(Protocol);
             w.WriteULong(Session);
             w.WriteULong(Winner);
+            w.WriteByte((byte)Step); w.WriteUInt(Revision);
         }
         public void Deserialize(PacketReader r)
         {
             Protocol = r.ReadByte();
             Session = r.ReadULong();
             Winner = r.ReadULong();
+            Step = (RaceStep)r.ReadByte(); Revision = r.ReadUInt();
         }
     }
 }

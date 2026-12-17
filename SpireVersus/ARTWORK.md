@@ -1,14 +1,14 @@
-# Spire Versus illustrations
+# Spire Versus artwork
 
-The six supplied mode paintings live in the `Artwork` folder. The build embeds them as PNGs in the DLL. The game supplies the portrait frame, labels and focus animation.
+Spire Versus 1.0 loads these original Slay the Spire 2 textures from the installed game. The mod ZIP contains no portrait images. Artwork is by Mega Crit.
 
-| Slot | PNG | Subject |
-| --- | --- | --- |
-| Multiplayer → Spire Versus | `Multiplayer.png` | Map with two routes |
-| Standard Race | `StandardRace.png` | Tower and crown |
-| Blitz Race | `BlitzRace.png` | Green lightning and stone stairs |
-| Standard PvP | `StandardPvp.png` | Crossed blades |
-| Blitz PvP | `BlitzPvp.png` | Crossed blades and lightning |
-| Progressive Duel | `ProgressiveDuel.png` | Forge and cards |
+| Slot | Vanilla artwork |
+| --- | --- |
+| Multiplayer → Spire Versus | Custom mode map |
+| Standard Race | Standard mode Spire |
+| Blitz Race | Blitz mode lightning |
+| Standard PvP | Fight Me card |
+| Blitz PvP | Sword Boomerang card |
+| Progressive Duel | Card Library portrait |
 
-To update a slot, replace its PNG and rebuild. Use landscape art near 21:16. The mode card and its setup page share a texture. The first load scales each image to 756 × 576 for the portrait frame.
+Each mode uses the same portrait on its mode card and setup screen. [Mega Crit's content policy](https://megacrit.com/content-policy/)

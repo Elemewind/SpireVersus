@@ -294,15 +294,26 @@ namespace SpireVersus.Integration
             // The native single-participant path handles hand setup, readiness of nonparticipants
             // and end-of-turn pile processing. The engine clears the list before testing bonus turns.
             var participants = (List<Player>)Participants.GetValue(turnState);
+            // Resolve at the next regular turn boundary. Pending bonus turns still belong to the prior pair.
+            if (participants.Count == 0 && duel.rules?.Arena.ReachedRoundLimit(duel.regularTurns) == true)
+            {
+                var alive = duel.run.Players.Where(p => p.Creature.IsAlive).ToArray();
+                duel.StopTurns(turnState);
+                duel.roundEnded(alive.Length == 1 ? alive[0].NetId : null);
+                return;
+            }
             duel.ChooseActor(participants);
             Log.Info($"[Spire Versus] Native turn {duel.combat.RoundNumber}, actor {duel.actor.NetId}.");
         }
+
+        private int regularTurns;
 
         private void ChooseActor(List<Player> participants)
         {
             // A vanilla bonus turn must not consume the opponent's next regular turn.
             if (participants.Count == 0)
             {
+                regularTurns++;
                 participants.Add(run.Players[nextSeat]);
                 nextSeat = 1 - nextSeat;
             }

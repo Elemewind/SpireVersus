@@ -62,6 +62,34 @@ if ([SpireVersus.Combat.CheckpointSeries]::Reachable(6,2) -ne 2 -or
     [SpireVersus.Combat.CheckpointSeries]::Reachable(4,2) -ne 0) { throw "Unreachable acts included" }
 'Passed every checkpoint schedule for 1, 3 and 10 starting lives and truncated run structures.'
 
+$series = [SpireVersus.Combat.CheckpointSeries]::new(3,1,5)
+$seed = [ulong]0x799E
+if (!$series.Ready(0,$false,$true) -or !$series.Ready(0,$false,$false) -or !$series.Finish(0,0,0)) {
+    throw 'Fixture could not commit Act 1'
+}
+if (!$series.Ready(2,$true,$true) -or !$series.Ready(2,$true,$false) -or !$series.Finish(2,1,1)) {
+    throw 'Fixture could not commit first final duel'
+}
+$checkpoint = $series.Capture($seed)
+$restored = [SpireVersus.Combat.CheckpointSeries]::Restore($checkpoint)
+if ($restored.Round -ne 2 -or $restored.Starter -ne 1 -or $restored.Lives(0) -ne 2 -or $restored.Lives(1) -ne 2 -or
+    !$restored.Final -or $restored.BothReady -or $restored.RoundSeed($checkpoint.MatchSeed) -cne $series.RoundSeed($seed) -or
+    $restored.Finish(2,1,1)) { throw 'Save replay altered the original duel seed, starter, lives or outcome ledger' }
+if (!$restored.Ready(2,$true,$true) -or !$restored.Ready(2,$true,$false) -or !$restored.Finish(2,2,1) -or
+    !$restored.Finish(2,3,1) -or $restored.Winner -ne 1 -or $restored.Finish(2,3,1)) {
+    throw 'Restored elimination settled incorrectly'
+}
+$caught = $false
+try { [void]$restored.Capture($seed) }
+catch [System.Management.Automation.MethodInvocationException] { $caught = $true }
+if (!$caught) { throw 'Eliminated match could be revived through a new snapshot' }
+$invalid = [SpireVersus.Combat.SeriesCheckpoint]::new(3,1,5,2,1,3,0,$true,$seed)
+$caught = $false
+try { [void][SpireVersus.Combat.CheckpointSeries]::Restore($invalid) }
+catch [System.Management.Automation.MethodInvocationException] { $caught = $true }
+if (!$caught) { throw 'Invalid saved remaining lives were accepted' }
+'Passed deterministic duel restart state, fresh readiness, committed-round preservation and duplicate outcome rejection.'
+
 # A played power leaves circulation while another card can still be redrawn.
 $deckType = [SpireVersus.Combat.QuickDuel].Assembly.GetType('SpireVersus.Combat.DuelDeck')
 $deck = [Activator]::CreateInstance($deckType, @([Random]::new(17), $null, 0, $null))

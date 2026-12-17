@@ -3,14 +3,16 @@ using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Multiplayer.Transport;
+using SpireVersus.Combat;
 
 namespace SpireVersus.Network
 {
-    public enum LobbyStep : byte { Listening, Offer, Accepted, Begin, Invite }
+    public enum LobbyStep : byte { Listening, Offer, Accepted, Begin, Invite, Rejected }
 
     public struct RaceLobbyMessage : INetMessage
     {
         public byte Protocol, HpMultiplier, Preparation;
+        public string Recovery;
         public MatchRules Rules;
         public ulong Session;
         public LobbyStep Step;
@@ -28,6 +30,14 @@ namespace SpireVersus.Network
             w.WriteByte(Preparation);
             w.WriteByte(Rules.StartingLives); w.WriteByte(Rules.CheckpointMask);
             w.WriteBool(Rules.NoPotions); w.WriteByte(Rules.ExtraEnergy); w.WriteByte(Rules.TurnSeconds);
+            w.WriteByte(Rules.Progressive.StartingDeckSize);
+            w.WriteByte((byte)Rules.Progressive.Reward);
+            w.WriteByte((byte)Rules.Arena.StartingPlayer);
+            w.WriteByte(Rules.Arena.RoundLimit);
+            w.WriteByte((byte)Rules.Race.Goal);
+            w.WriteByte(Rules.Race.TargetAct);
+            w.WriteInt(Rules.Race.TimeLimitSeconds);
+            w.WriteString(Recovery ?? "");
             w.WriteByte(0xA8); // A truncated config cannot decode as a default-disabled modifier.
         }
         public void Deserialize(PacketReader r)
@@ -38,7 +48,17 @@ namespace SpireVersus.Network
             Step = (LobbyStep)r.ReadByte(); Checkpoints = r.ReadBool(); Progressive = r.ReadBool(); HpMultiplier = r.ReadByte();
             NativeDuel = r.ReadBool();
             Preparation = r.ReadByte();
-            Rules = new MatchRules(r.ReadByte(), r.ReadByte(), r.ReadBool(), r.ReadByte(), r.ReadByte());
+            Rules = new MatchRules(r.ReadByte(), r.ReadByte(), r.ReadBool(), r.ReadByte(), r.ReadByte())
+            {
+                Progressive = new ProgressiveRules(r.ReadByte(), (ProgressiveReward)r.ReadByte()),
+                Arena = new ArenaRules((DuelStartingPlayer)r.ReadByte(), r.ReadByte())
+            };
+            var goal = (RaceGoal)r.ReadByte();
+            var target = r.ReadByte();
+            int seconds = r.ReadInt();
+            if (seconds < 0 || seconds > 3600) { Rules = null; return; }
+            Rules = Rules with { Race = new RaceRules(goal, target, (ushort)seconds) };
+            Recovery = r.ReadString();
             if (r.ReadByte() != 0xA8) Rules = null;
         }
     }
@@ -58,6 +78,8 @@ namespace SpireVersus.Network
         public byte HpMultiplier { get; private set; }
         public byte Preparation { get; private set; }
         public MatchRules Rules { get; private set; }
+        internal Func<LobbyStep, ulong, string, string> RecoveryHandshake;
+        private string recovery;
         public string Error { get; private set; }
         private bool offered;
         private bool disposed;
@@ -102,11 +124,29 @@ namespace SpireVersus.Network
 
         private void Send(LobbyStep step, ulong id) =>
             service.SendMessage(new RaceLobbyMessage { Protocol = ProgressMessage.CurrentProtocol,
-                Session = id, Step = step, Checkpoints = Checkpoints, Progressive = Progressive,
+                Session = id, Step = step, Recovery = step == LobbyStep.Offer || step == LobbyStep.Accepted || step == LobbyStep.Begin ? recovery : "", Checkpoints = Checkpoints, Progressive = Progressive,
                 NativeDuel = NativeDuel, HpMultiplier = HpMultiplier, Rules = Rules, Preparation = Preparation }, peer);
 
         private static bool ValidPreparation(bool progressive, bool nativeDuel, byte preparation) =>
             progressive && !nativeDuel ? preparation is >= 1 and <= 3 : preparation == 0;
+
+        private bool Recover(RaceLobbyMessage message)
+        {
+            try
+            {
+                if (RecoveryHandshake == null && !string.IsNullOrEmpty(message.Recovery))
+                    throw new InvalidOperationException("Recovery unavailable.");
+                recovery = RecoveryHandshake?.Invoke(message.Step, session, message.Recovery);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("[Spire Versus] Restore: " + ex.Message);
+                Error = "Cannot restore · Check both saves, players and game versions";
+                Send(LobbyStep.Rejected, session);
+                return false;
+            }
+        }
 
         private void Receive(RaceLobbyMessage m, ulong sender)
         {
@@ -114,6 +154,11 @@ namespace SpireVersus.Network
             if (m.Protocol != ProgressMessage.CurrentProtocol)
             {
                 Error = "Versus version mismatch · Install the same mod on both devices";
+                return;
+            }
+            if (m.Step == LobbyStep.Rejected && m.Session == session && session != 0)
+            {
+                Error = "Opponent could not restore this match";
                 return;
             }
             if (m.Rules == null || !m.Rules.IsValid(m.Checkpoints, m.Progressive, m.NativeDuel) ||
@@ -144,6 +189,7 @@ namespace SpireVersus.Network
             if (host && m.Step == LobbyStep.Listening && m.Session == 0 && !Ready)
             {
                 Link ??= new RaceLink(service, peer, session);
+                if (!Recover(m)) return;
                 offered = true;
                 Send(LobbyStep.Offer, session);
             }
@@ -156,11 +202,13 @@ namespace SpireVersus.Network
                 Preparation = m.Preparation;
                 session = m.Session;
                 Link ??= new RaceLink(service, peer, session);
+                if (!Recover(m)) return;
                 Send(LobbyStep.Accepted, session);
             }
             else if (!Ready && Link != null && m.Session == session &&
                      (host ? offered && m.Step == LobbyStep.Accepted : m.Step == LobbyStep.Begin))
             {
+                if (!Recover(m)) return;
                 if (host) Send(LobbyStep.Begin, session);
                 Error = null;
                 Ready = true;

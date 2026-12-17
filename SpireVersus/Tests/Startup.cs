@@ -49,6 +49,11 @@ internal static class StartupTest
             yield return new(screen, "OnEmbarkPressed", "RaceController", "CanEmbark", true);
         }
         yield return new(typeof(NGame), "StartNewMultiplayerRun", "RaceController", "Launch", true);
+#if STS2_115
+        yield return new(typeof(RunManager), "RollRoomTypeFor", "RaceController", "BeforeRoomRoll", true);
+        yield return new(typeof(MegaCrit.Sts2.Core.Nodes.Screens.PauseMenu.NPauseMenu), "OnSaveAndQuitButtonPressed", "RaceController", "SaveAndQuit", true);
+        yield return new(typeof(MegaCrit.Sts2.Core.Nodes.Screens.PauseMenu.NPauseMenu), "OnSubmenuOpened", "RaceController", "ShowSave", false);
+#endif
         yield return new(typeof(RunManager), "CleanUp", "RaceController", "RunClosed", false);
         yield return new(typeof(RunManager), "EnterNextAct", "RaceController", "EnterNextAct", true);
         yield return new(typeof(RunManager), "SetStartedWithNeowFlag", "RaceController", "PreparationMap", false);
@@ -183,8 +188,16 @@ internal static class StartupTest
         var options = assembly.GetType("SpireVersus.Integration.VersusLobbyOptions", true);
         var artwork = assembly.GetType("SpireVersus.Integration.VersusArtwork", true);
         var resourcePath = artwork.GetMethod("ResourcePath", BindingFlags.NonPublic | BindingFlags.Static);
-        var artSlots = new HashSet<string> { (string)resourcePath.Invoke(null,
-            new[] { Enum.Parse(resourcePath.GetParameters()[0].ParameterType, "Multiplayer") }) };
+        const string portraits = "res://images/ui/main_menu/submenu_";
+        const string cards = "res://images/packed/card_portraits/ironclad/";
+        var mainArt = (string)resourcePath.Invoke(null,
+            new[] { Enum.Parse(resourcePath.GetParameters()[0].ParameterType, "Multiplayer") });
+        if (mainArt != portraits + "custom.png" ||
+            assembly.GetManifestResourceNames().Any(name => name.StartsWith("SpireVersus.Artwork.", StringComparison.Ordinal)))
+            throw new InvalidOperationException("Expected vanilla portraits and no embedded artwork.");
+        var artSlots = new HashSet<string> { mainArt };
+        var expectedArt = new[] { portraits + "standard.png", portraits + "blitz.png",
+            cards + "fight_me.png", cards + "sword_boomerang.png", portraits + "compendium_card_library.png" };
         var settings = Activator.CreateInstance(options);
         object Read(object instance, string name) => instance.GetType().GetProperty(name).GetValue(instance);
         void Write(string name, object value) => options.GetProperty(name).SetValue(settings, value);
@@ -210,7 +223,7 @@ internal static class StartupTest
             var art = (string)resourcePath.Invoke(null, new[] { Read(selected, "Art") });
             if (name != expected[i] || string.IsNullOrWhiteSpace(description) ||
                 string.IsNullOrWhiteSpace((string)Read(selected, "ShortDescription")) ||
-                !assembly.GetManifestResourceNames().Contains(art) || !artSlots.Add(art) ||
+                art != expectedArt[i] || !artSlots.Add(art) ||
                 Read(selected, "GameMode").ToString() != (i is 1 or 3 ? "Blitz" : "Standard") ||
                 (bool)Read(selected, "Checkpoints") != (i is 2 or 3) || (bool)Read(selected, "Progressive") != (i == 4) ||
                 Read(snapshot, "Transport").ToString() != "Lan" || (byte)Read(snapshot, "HpMultiplier") != (i < 2 ? 1 : 3) ||
@@ -227,7 +240,7 @@ internal static class StartupTest
                 Summary(false, hostAddress) != $"{name}\nSteam{settingsText}")
                 throw new InvalidOperationException($"Incorrect lobby caption for {name}.");
         }
-        Console.WriteLine("Passed all five mode routes and captions, six independent artwork slots, Steam default and retained LAN settings.");
+        Console.WriteLine("Passed all five mode routes and captions, six distinct vanilla artwork paths, Steam default and retained LAN settings.");
     }
 
     private static void VerifyConfigurationControls()
@@ -331,6 +344,24 @@ internal static class StartupTest
             var turnType = AccessTools.Field(type, "Turn").GetValue(null) as Type;
             var check = AccessTools.Method(typeof(CombatManager), "CheckWinCondition", new[] { turnType });
             var manager = Shell<CombatManager>();
+            if ((int)AccessTools.Field(type, "regularTurns").GetValue(arena) != 6)
+                throw new Exception("Bonus turn counted toward the round limit.");
+            var capped = Activator.CreateInstance(turnType, new object[] { state });
+            turnType.GetProperty("IsInProgress").SetValue(capped, true);
+            foreach (var body in bodies) Set(body, "_currentHp", 3);
+            Set(arena, "rules", new SpireVersus.Network.MatchRules {
+                Arena = new SpireVersus.Combat.ArenaRules(RoundLimit: 3) });
+            int draws = 0;
+            Set(arena, "roundEnded", (Action<ulong?>)(winner => {
+                if (winner != null) throw new Exception("Expected a draw at the cap.");
+                draws++;
+            }));
+            var select = AccessTools.Method(type, "SelectActor");
+            select.Invoke(null, new[] { capped });
+            select.Invoke(null, new[] { capped });
+            if (draws != 1 || (bool)turnType.GetProperty("IsLive").GetValue(capped))
+                throw new Exception("Duel cap did not stop the turn loop exactly once.");
+            Set(arena, "rules", SpireVersus.Network.MatchRules.Default);
             foreach (int survivor in new[] { 0, 1, -1 })
             {
                 var turn = Activator.CreateInstance(turnType, new object[] { state });
@@ -516,6 +547,7 @@ internal static class StartupTest
             DirectIpChecks.Verify();
             CheckpointHudChecks.Verify();
             ResultsChecks.Verify();
+            RunSnapshotChecks.Verify();
             return 0;
         }
         catch (Exception error)

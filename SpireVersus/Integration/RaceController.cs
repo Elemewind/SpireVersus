@@ -23,7 +23,7 @@ using SpireVersus.Network;
 namespace SpireVersus.Integration
 {
     [ModInitializer(nameof(Initialize))]
-    public static class RaceController
+    public static partial class RaceController
     {
         private static StartRunLobby lobby;
         private static Control lobbyScreen;
@@ -81,6 +81,14 @@ namespace SpireVersus.Integration
                     Register(typeof(RunManager), "OnEnded", nameof(Ended), true, typeof(bool));
                     Register(typeof(RunManager), "SetStartedWithNeowFlag", nameof(PreparationMap), false);
                     System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(ArenaRun).TypeHandle);
+#if STS2_115
+                    Register(typeof(RunManager), "RollRoomTypeFor", nameof(BeforeRoomRoll), true,
+                        typeof(MegaCrit.Sts2.Core.Map.MapPointType), typeof(IEnumerable<MegaCrit.Sts2.Core.Rooms.RoomType>));
+                    Register(typeof(MegaCrit.Sts2.Core.Nodes.Screens.PauseMenu.NPauseMenu), "OnSaveAndQuitButtonPressed",
+                        nameof(SaveAndQuit), true, typeof(NButton));
+                    Register(typeof(MegaCrit.Sts2.Core.Nodes.Screens.PauseMenu.NPauseMenu), "OnSubmenuOpened",
+                        nameof(ShowSave), false);
+#endif
                     patches.Apply();
                     initialized = true;
 
@@ -89,7 +97,7 @@ namespace SpireVersus.Integration
                 }
                 catch (Exception error)
                 {
-                    Console.Error.WriteLine($"[Spire Versus] Startup failed. Verify STS2 v0.114.0 (a7b9a9c0) and include this error in the test report.\n{error}");
+                    Console.Error.WriteLine($"[Spire Versus] Startup failed. Verify that the installed STS2 build matches this package and include this error in the test report.\n{error}");
                     throw;
                 }
                 Console.WriteLine("[Spire Versus] Startup complete. Menu, lobby, run and duel hooks installed.");
@@ -114,6 +122,8 @@ namespace SpireVersus.Integration
             lobby = current;
             lobbyScreen = __instance;
             hostOptions = options;
+            if (options?.CustomSeed is string seed)
+                current.SetSeed(seed);
             if (current.NetService.Platform == PlatformType.None)
                 lobbyAddress = current.NetService.Type == NetGameType.Host ? VersusLanHost.AddressText(1) : VersusDesktopJoin.HostAddress(current.NetService);
             RefreshLobby();
@@ -147,10 +157,15 @@ namespace SpireVersus.Integration
             var hp = hostOptions?.HpMultiplier ?? agreement.HpMultiplier;
             bool lan = lobby.NetService.Platform == PlatformType.None;
             string caption = mode.LobbySummary(lan, hp, lobbyAddress, (hostOptions?.Rules ?? agreement.Rules).StartingLives);
+            if (!mode.HasDuel) caption += "\n" + (hostOptions?.Rules ?? agreement.Rules).Race.Caption;
             if (hostOptions?.NativeDuel == true || agreement?.NativeDuel == true)
                 caption = "Native duel · One fight · Vanilla HP\n" + (lan ? "LAN " + lobbyAddress : "Steam");
             else if (mode.Progressive)
                 caption += $"\nDeck preparation · {hostOptions?.Preparation ?? (DuelPreparation)agreement.Preparation}";
+#if STS2_115
+            if (recovery?.Entry != null || hostOptions?.RestoreSlot != null)
+                caption += "\nRestoring saved characters, Ascension and progress";
+#endif
             displayedLobbyError = agreement?.Error;
             lobbyLabel = VersusUi.Text(displayedLobbyError ?? caption, 22);
             lobbyLabel.Name = "SpireVersusMatchSummary";
@@ -183,6 +198,11 @@ namespace SpireVersus.Integration
             agreement = new RaceAgreement(service, opponent, session, hostOptions?.Mode.Checkpoints == true,
                 hostOptions?.Mode.Progressive == true, hostOptions?.HpMultiplier ?? 1, hostOptions?.NativeDuel == true,
                 hostOptions?.Rules, (byte)(hostOptions?.Preparation ?? DuelPreparation.None));
+#if STS2_115
+            recovery = new MatchRecovery(agreement, hostOptions?.RestoreSlot, service.Type == NetGameType.Host,
+                service.Platform == PlatformType.None, service.NetId, opponent);
+            agreement.RecoveryHandshake = recovery.Exchange;
+#endif
             agreement.Agreed += RefreshLobby;
             if (service.Type == NetGameType.Host) agreement.Invite();
             retry = 1;
@@ -223,7 +243,17 @@ namespace SpireVersus.Integration
             details = new MatchDetails(mode, service.Platform == PlatformType.None, lobbyAddress, players.Count,
                 agreement.HpMultiplier, players.Single(p => p.NetId == service.NetId).Character,
                 players.Single(p => p.NetId == opponent).Character, agreement.NativeDuel, agreement.Rules,
-                (DuelPreparation)agreement.Preparation);
+                (DuelPreparation)agreement.Preparation, mode.Progressive ? null : seed);
+#if STS2_115
+            if (recovery?.Entry is { } saved)
+            {
+                var setup = MatchRecovery.Setup(saved);
+                bool host = service.Type == NetGameType.Host;
+                var mine = ModelDb.AllCharacters.Single(c => c.Id.Entry == (host ? setup.HostCharacter : setup.GuestCharacter));
+                var rival = ModelDb.AllCharacters.Single(c => c.Id.Entry == (host ? setup.GuestCharacter : setup.HostCharacter));
+                details = details with { LocalCharacter = mine, Opponent = rival, Seed = mode.Progressive ? null : saved.Progress.Seed };
+            }
+#endif
             if (agreement.NativeDuel)
             {
                 shouldSave = false;
@@ -244,6 +274,15 @@ namespace SpireVersus.Integration
         {
             try
             {
+#if STS2_115
+                if (recovery?.Native != null)
+                {
+                    if (mode != recovery.Native.GameMode) throw new InvalidOperationException("Saved game mode mismatch.");
+                    run = await ArenaRun.Restore(recovery.Native, recovery.Entry.Progress.Boundary is
+                        Save.SaveBoundary.DuelStart or Save.SaveBoundary.BetweenRounds);
+                }
+                else
+#endif
                 run = await IndependentRun.Start(game, player, acts, modifiers, seed, mode, ascension);
                 RunManager.Instance.RoomEntered += RoomEntered;
                 return run;
@@ -270,7 +309,7 @@ namespace SpireVersus.Integration
             }
             hud = new MatchHud(overlay, details);
             feedback = new MatchFeedback(overlay, new MatchRematch(service, opponent, agreement.Session,
-                details.Mode.GameMode, hostOptions, Reset));
+                details.Mode.GameMode, VersusSeed.ForRematch(hostOptions, details.Seed), Reset));
             matchStarted = Stopwatch.GetTimestamp();
             agreement.Link.OpponentAdvanced += OnOpponent;
             agreement.Link.RaceEnded += OnResult;
@@ -284,8 +323,23 @@ namespace SpireVersus.Integration
             }
             service.Disconnected += OnDisconnect;
             if (service is INetHostGameService host) host.ClientDisconnected += OnPeerLeft;
+#if STS2_115
+            BeginSaving();
+#endif
+            if (!details.Mode.HasDuel)
+            {
+                if (!agreement.Rules.Race.IsValid(run.Acts.Count))
+                    Interrupt("Selected sprint act is unavailable in this run");
+                else agreement.Link.Configure(agreement.Rules.Race, run.Acts.Count);
+            }
             service.SetBufferMessages(false);
+#if STS2_115
+            if (recovery?.Entry?.Progress.Boundary == Save.SaveBoundary.BetweenRounds && !agreement.Progressive)
+                crossing = RunManager.Instance.EnterAct(run.CurrentActIndex + 1, false);
+            else if (recovery?.Entry?.Progress.Boundary == Save.SaveBoundary.DuelStart || agreement.Progressive)
+#else
             if (agreement.Progressive)
+#endif
                 crossing = checkpoints.Arrive();
             RefreshStatus();
             RemoveLobbyLabel();
@@ -298,14 +352,14 @@ namespace SpireVersus.Integration
 
         private static void OnOpponent(int act, int floor, RunStatus status)
         {
-            if (status == RunStatus.AtCheckpoint) feedback?.Notice("Opponent reached the checkpoint");
+            if (status == RunStatus.AtCheckpoint && checkpoints != null) feedback?.Notice("Opponent reached the checkpoint");
             else if (status == RunStatus.Finished) feedback?.Notice("Opponent finished the run");
             RefreshStatus();
         }
         private static void OnResult(ulong winner)
         {
             bool won = winner == service.NetId;
-            var outcome = won ? MatchOutcome.Victory : MatchOutcome.Defeat;
+            var outcome = winner == 0 ? MatchOutcome.Draw : won ? MatchOutcome.Victory : MatchOutcome.Defeat;
             if (checkpoints != null) checkpoints.Stop(won ? "PvP victory" : "PvP defeat", outcome);
             else PresentResult(outcome);
             RefreshStatus();
@@ -314,6 +368,14 @@ namespace SpireVersus.Integration
         private static void PresentResult(MatchOutcome outcome, string note = null)
         {
             if (feedback == null || feedback.HasResult || details == null) return;
+#if STS2_115
+            if (outcome != MatchOutcome.Interrupted && saves != null)
+            {
+                try { saves.Finish(); }
+                catch (Exception e) { GD.PushError($"[Spire Versus] Could not retire save: {e}"); }
+                saves = null;
+            }
+#endif
             string ownName = details.LocalCharacter.Title.GetFormattedText();
             string peerName = details.Opponent.Title.GetFormattedText();
             ResultPlayer own, rival;
@@ -348,7 +410,7 @@ namespace SpireVersus.Integration
             string connection = interrupted && agreement.Link.RequiresResync ? "Interrupted" : connected ? "Connected" : "Disconnected";
             string message;
             if (checkpoints?.Stopped == true) message = checkpoints.Status;
-            else if (peer.Winner is ulong winner) message = winner == service.NetId ? "Race won" : "Race lost";
+            else if (peer.Winner is ulong winner) message = winner == 0 ? "Race draw" : winner == service.NetId ? "Race won" : "Race lost";
             else if (interrupted) message = "Race interrupted";
             else if (displayedStatus == "Confirming duel result") message = displayedStatus;
             else if (checkpoints?.InCombat == true && displayedTurn != null) message = displayedTurn;
@@ -375,6 +437,9 @@ namespace SpireVersus.Integration
 
         private static void Interrupt(string reason)
         {
+#if STS2_115
+            if (leavingSave) return;
+#endif
             if (interrupted) return;
             interrupted = true;
             checkpoints?.Stop(reason);
@@ -384,6 +449,10 @@ namespace SpireVersus.Integration
 
         private static void Update()
         {
+#if STS2_115
+            saves?.Tick();
+            if (leavingSave) return;
+#endif
             NativeDuel.RefreshCursorPhase();
             if (checkpoints?.Stopped == true)
                 PresentResult(checkpoints.Outcome, checkpoints.Outcome == MatchOutcome.Interrupted ? checkpoints.Status : null);
@@ -395,6 +464,8 @@ namespace SpireVersus.Integration
                 return;
             }
             service.Update();
+            if (!pumping || interrupted || agreement == null) return;
+            if (checkpoints == null) agreement.Link.Tick(RunManager.Instance.RunTime);
             if (hud != null && checkpoints != null && (displayedStatus != checkpoints.Status || displayedTurn != NativeDuel.TurnCaption || displayedReady != checkpoints.PeerReady)) RefreshStatus();
         }
 
@@ -417,7 +488,19 @@ namespace SpireVersus.Integration
 
         private static bool EnterNextAct(RunManager __instance, ref Task __result)
         {
-            if (checkpoints == null || run == null || __instance.DebugOnlyGetState() != run) return true;
+            if (run == null || __instance.DebugOnlyGetState() != run) return true;
+            if (checkpoints == null)
+            {
+                if (!pumping || interrupted || agreement.Rules.Race.Goal != Combat.RaceGoal.ActSprint ||
+                    agreement.Rules.Race.TargetAct != run.CurrentActIndex + 1) return true;
+                if (!reportedEnd)
+                {
+                    reportedEnd = true;
+                    agreement.Link.Publish(run.CurrentActIndex, run.TotalFloor, RunStatus.AtCheckpoint);
+                }
+                __result = Task.CompletedTask;
+                return false;
+            }
             if (!agreement.Progressive && !checkpoints.UsesCheckpoint(run.CurrentActIndex)) return true;
             if (!agreement.Progressive && (crossing == null || crossing.IsCompleted))
             {
@@ -452,6 +535,9 @@ namespace SpireVersus.Integration
 
         private static void Reset()
         {
+#if STS2_115
+            saves?.Dispose(); saves = null; recovery = null; setup = null; earlyRun = null; leavingSave = false;
+#endif
             feedback?.Dispose();
             feedback = null;
             checkpoints?.Dispose(); checkpoints = null; crossing = null; checkpointSurface = null;

@@ -33,11 +33,16 @@ if ($a.Handlers.Count -or $b.Handlers.Count) { throw 'Leaked handler' }
 $a.Packets.Clear()
 $b.Packets.Clear()
 $custom = [SpireVersus.Network.MatchRules]::new(5,6,$true,2,60)
+$custom.Arena = [SpireVersus.Combat.ArenaRules]::new('Randomized', 5)
+if ($custom.IsValid($false,$true,$false)) { throw 'Checkpoint rules leaked into Progressive Duel' }
+$invalid = [SpireVersus.Network.MatchRules]::new()
+$invalid.Arena = [SpireVersus.Combat.ArenaRules]::new('Alternating', 51)
+if ($invalid.IsValid($true,$false,$false)) { throw 'Invalid round limit accepted' }
 $offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,88,$true,$false,3,$false,$custom,0)
 $join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
 try {
     $old = [SpireVersus.Network.RaceLobbyMessage]::new()
-    $old.Protocol = 8
+    $old.Protocol = [SpireVersus.Network.ProgressMessage]::CurrentProtocol - 1
     $b.Handlers.RaceLobbyMessage.Invoke($old,11)
     if ($join.Ready -or !$join.Error) { throw 'Incompatible protocol accepted' }
     $join.Announce()
@@ -92,6 +97,7 @@ $seriesType = [SpireVersus.Network.RaceAgreement].Assembly.GetType('SpireVersus.
 $seriesConstructor = $seriesType.GetConstructors($flags)[0]
 $preparationField = $seriesType.GetField('preparation',$flags)
 $modeField = $preparationField.FieldType.GetField('mode',$flags)
+$rulesField = $preparationField.FieldType.GetField('rules',$flags)
 $runType = [MegaCrit.Sts2.Core.Runs.RunState]
 $solo = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($runType)
 $players = [Collections.Generic.List[MegaCrit.Sts2.Core.Entities.Players.Player]]::new()
@@ -100,7 +106,9 @@ $runType.GetField('_players',$flags).SetValue($solo,$players)
 foreach ($method in 1,2,3) {
     $a.Packets.Clear()
     $b.Packets.Clear()
-    $offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,[ulong](100+$method),$false,$true,1,$false,$null,$method)
+    $rules = [SpireVersus.Network.MatchRules]::new()
+    $rules.Progressive = [SpireVersus.Combat.ProgressiveRules]::new((3 + $method),($method - 1))
+    $offer = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,[ulong](100+$method),$false,$true,1,$false,$rules,$method)
     $join = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
     $left = $right = $null
     try {
@@ -116,16 +124,23 @@ foreach ($method in 1,2,3) {
         $changed.Preparation = $method % 3 + 1
         $a.Handlers.RaceLobbyMessage.Invoke($changed,22)
         if ($offer.Ready -or !$offer.Error) { throw 'Host accepted a different guest method' }
+        $changed = $b.Packets[1].Message.PSObject.Copy()
+        $changed.Rules = [SpireVersus.Network.MatchRules]::Default
+        $a.Handlers.RaceLobbyMessage.Invoke($changed,22)
+        if ($offer.Ready) { throw 'Host accepted different deck progression rules' }
         $a.Handlers.RaceLobbyMessage.Invoke($b.Packets[1].Message,22)
         $b.Handlers.RaceLobbyMessage.Invoke($a.Packets[2].Message,11)
-        if (!$offer.Ready -or !$join.Ready -or $offer.Preparation -ne $method -or $join.Preparation -ne $method) {
+        if (!$offer.Ready -or !$join.Ready -or $offer.Preparation -ne $method -or $join.Preparation -ne $method -or
+            $join.Rules.Progressive -ne $rules.Progressive) {
             throw 'Progressive Duel preparation was not agreed'
         }
         $left = $seriesConstructor.Invoke([object[]]@($a.Proxy,[ulong]22,$offer,$null,$solo))
         $right = $seriesConstructor.Invoke([object[]]@($b.Proxy,[ulong]11,$join,$null,$solo))
         foreach ($series in $left,$right) {
-            if ([int]$modeField.GetValue($preparationField.GetValue($series)) -ne $method) {
-                throw 'Series did not use the shared preparation method'
+            $preparation = $preparationField.GetValue($series)
+            if ([int]$modeField.GetValue($preparation) -ne $method -or
+                $rulesField.GetValue($preparation) -ne $rules.Progressive) {
+                throw 'Series did not use the shared preparation and progression rules'
             }
         }
     } finally {
@@ -188,3 +203,50 @@ foreach ($role in 'Host','Client') {
 }
 'Passed consecutive host and client room teardown without disconnecting the match.'
 
+
+function Deliver-Packet($from,$to) {
+    if (!$from.Packets.Count) { throw 'Expected a network packet' }
+    $m=$from.Packets[0].Message
+    $from.Packets.RemoveAt(0)
+    $to.Handlers[$m.GetType().Name].Invoke($m,$from.Id)
+}
+function Test-Objective($objective,$act,$limit,$left,$right,$winner) {
+    $a = Endpoint 11 ([MegaCrit.Sts2.Core.Multiplayer.Game.NetGameType]::Host)
+    $b = Endpoint 22 ([MegaCrit.Sts2.Core.Multiplayer.Game.NetGameType]::Client)
+    $rules = [SpireVersus.Network.MatchRules]::new()
+    $rules.Race = [SpireVersus.Combat.RaceRules]::new($objective,$act,$limit)
+    $x = [SpireVersus.Network.RaceAgreement]::new($a.Proxy,22,999,$false,$false,1,$false,$rules,0)
+    $y = [SpireVersus.Network.RaceAgreement]::new($b.Proxy,11,0)
+    try {
+        $y.Announce()
+        Deliver-Packet $b $a
+        Deliver-Packet $a $b
+        Deliver-Packet $b $a
+        Deliver-Packet $a $b
+        if (!$y.Ready -or $y.Rules -ne $rules) { throw 'Objective was not negotiated' }
+        $x.Link.Configure($rules.Race,3)
+        $y.Link.Configure($y.Rules.Race,3)
+        $x.Link.Publish($left[0],$left[1],$left[2])
+        $y.Link.Publish($right[0],$right[1],$right[2])
+        Deliver-Packet $b $a
+        Deliver-Packet $a $b
+        if ($limit) {
+            $x.Link.Tick($limit-1)
+            if ($a.Packets.Count) { throw 'Early cutoff' }
+        }
+        $x.Link.Tick($limit)
+        if ($null -ne $x.Link.Winner) { throw 'Unacknowledged result' }
+        Deliver-Packet $a $b
+        Deliver-Packet $b $a
+        $x.Link.Tick($limit)
+        Deliver-Packet $a $b
+        if ($x.Link.Winner -ne $winner -or $y.Link.Winner -ne $winner) { throw "Incorrect $objective result" }
+    } finally { $x.Dispose(); $y.Dispose() }
+}
+Test-Objective ActSprint 2 0 @(1,34,'AtCheckpoint') @(1,32,'Exploring') 11
+Test-Objective Survival 0 0 @(1,28,'Defeated') @(1,30,'Defeated') 0
+Test-Objective Survival 0 0 @(1,28,'Defeated') @(0,5,'Exploring') 22
+Test-Objective Survival 0 0 @(2,48,'Finished') @(2,48,'Finished') 0
+Test-Objective TimedProgression 0 300 @(0,8,'Exploring') @(1,4,'Exploring') 22
+Test-Objective TimedProgression 0 300 @(0,8,'Exploring') @(0,8,'Exploring') 0
+'Passed negotiated sprint, survival, double defeat, two finishers, timed cutoff barrier and equal progress.'

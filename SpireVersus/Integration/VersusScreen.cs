@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using SpireVersus.Combat;
 
 namespace SpireVersus.Integration
 {
@@ -66,7 +67,12 @@ namespace SpireVersus.Integration
             body.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             body.SizeFlagsVertical = SizeFlags.ShrinkCenter;
             split.AddChild(body);
+#if STS2_115
+            BuildSavePicker(body);
+#endif
+            BuildRaceRules(body);
             BuildMatchRules(body);
+            BuildSeed(body);
             BuildConnection(body);
 
             footer = Row(layout);
@@ -77,7 +83,7 @@ namespace SpireVersus.Integration
             BuildPresetControls(footer, body);
             nativeDuel = VersusSettingControls.Secondary(footer, "Starter fight", () => _ = Create(true));
             nativeDuel.TooltipText = "A single duel with starter decks and normal HP.";
-            create = VersusUi.Action(footer, "Create Lobby", () => _ = Create());
+            create = VersusUi.Action(footer, "New Match", () => _ = Create());
             create.FocusMode = FocusModeEnum.All;
 
             Resized += FitLayout;
@@ -199,6 +205,10 @@ namespace SpireVersus.Integration
             preparationGroup.Visible = options.Mode.Progressive;
             nativeDuel.Visible = options.Mode.Progressive;
             scroll.ScrollVertical = 0;
+#if STS2_115
+            savePanel.Hide();
+#endif
+            RefreshSeed();
             RefreshSettings();
         }
 
@@ -217,14 +227,16 @@ namespace SpireVersus.Integration
 
         private void RefreshSettings()
         {
+            RefreshRaceRules();
             RefreshRuleControls();
             health.ShowValue(options.HpMultiplier);
             if (options.Mode.Progressive) preparation.ShowValue((int)options.Preparation);
+            int deckSize = options.Rules.Progressive.StartingDeckSize;
             preparationHint.Text = options.Preparation switch
             {
-                DuelPreparation.Drafted => "Both players draft eight cards and choose a starting relic.",
-                DuelPreparation.Constructed => "Both players choose eight character cards and a starting relic.",
-                DuelPreparation.Randomized => "Both players roll an eight-card deck and a starting relic.",
+                DuelPreparation.Drafted => $"Both players draft {deckSize} cards and choose a starting relic.",
+                DuelPreparation.Constructed => $"Both players choose {deckSize} character cards and a starting relic.",
+                DuelPreparation.Randomized => $"Both players roll {deckSize} cards and a starting relic.",
                 _ => ""
             };
             bool direct = options.Transport == VersusTransport.Lan;
@@ -233,13 +245,18 @@ namespace SpireVersus.Integration
             connection.Text = !CanHost ? "LAN hosting requires Windows. Choose Steam to host here." :
                 direct ? $"Guests enter {lanAddress ??= VersusLanHost.AddressText(1)}" :
                 "Friends join through Steam.";
-            create.SetEnabled(!busy && CanHost);
+            RefreshHostingActions();
+        }
+
+        private void RefreshHostingActions()
+        {
+            create.SetEnabled(!busy && CanHost && validSeed);
             nativeDuel.Disabled = busy || !CanHost;
         }
 
-        private async Task Create(bool native = false)
+        private async Task Create(bool native = false, VersusHostOptions restored = null)
         {
-            if (busy || !CanHost) return;
+            if (busy || restored == null && (!CanHost || (!native && !validSeed))) return;
             busy = true;
             if (native) nativeDuel.Text = "Opening…";
             else create.SetText("Opening…");
@@ -248,9 +265,9 @@ namespace SpireVersus.Integration
             back.SetEnabled(false);
             try
             {
-                var host = options.ForHost();
+                var host = restored ?? options.ForHost();
                 if (native) host = host with { NativeDuel = true, HpMultiplier = 1, Preparation = DuelPreparation.None,
-                    Rules = host.Rules with { StartingLives = 3, CheckpointMask = 7 } };
+                    Rules = host.Rules with { StartingLives = 3, CheckpointMask = 7, Progressive = ProgressiveRules.Default } };
                 await VersusMenu.CreateLobby(host, loading, stack);
             }
             catch (Exception error)
@@ -263,7 +280,7 @@ namespace SpireVersus.Integration
                 if (GodotObject.IsInstanceValid(this))
                 {
                     busy = false;
-                    create.SetText("Create Lobby");
+                    create.SetText("New Match");
                     nativeDuel.Text = "Starter fight";
                     RefreshSettings();
                     if (IsVisibleInTree())

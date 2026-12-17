@@ -8,6 +8,8 @@ Development milestones in reverse chronological order. Detailed test results and
 
 | Version | Player-facing changes / development milestones |
 | --- | --- |
+| [1.0.0](#100--first-release) | First release with native STS2 artwork, including Sword Boomerang for Blitz PvP. |
+| [0.7.0](#070--foundation-and-recovery) | Paired recovery, race objectives, shared seeds and STS2 v0.115.0 support. Protocol 11. |
 | [0.6.2](#062--pvp-power-timing-and-duel-fixes) | Corrected PvP power expiration, repaired Go for the Eyes play action, and made Progressive Duel preparation a shared host setting. Protocol 9. |
 | [0.6.1](#061--mode-setup-and-interface-refinements) | Refined mode setup controls, Direct IP, match details, results layouts, and the settings arrow border. |
 | [0.6.0](#060--match-rules-presets-and-rematches) | Added configurable lives, act checkpoints, PvP modifiers, presets, and mutual-consent rematches. Protocol 8. |
@@ -26,6 +28,17 @@ Development milestones in reverse chronological order. Detailed test results and
 | [0.3.0](#030--competitive-game-modes) | Defined the original five competitive modes and Progressive Duel (reconstructed). |
 | [0.2.0](#020--duel-system-development) | Developed initial duel framework and internal Quick Duel testing (reconstructed). |
 | [0.1.0](#010--initial-multiplayer-foundation) | Established multiplayer architecture and independent player runs (reconstructed). |
+
+## 1.0.0 — First release
+
+- Swapped all six portraits to original Slay the Spire 2 artwork loaded from the installed game. Blitz PvP uses Sword Boomerang.
+- Targets STS2 v0.115.0 public-beta (5b7e59a8) with protocol 11. Use the same package on both devices. Live device verification is listed in the packaged checklist.
+
+## 0.7.0 — Foundation and recovery
+
+- Added paired checkpoints, Save & Quit, saved match selection and Turn 1 duel recovery across five modes.
+- Added Classic, Act Sprint, Survival and Timed Progression race objectives, shared seeds, duel starter and round-limit settings, and Progressive deck and reward options.
+- Ported startup to v0.115.0. Moved its presets to native ModStorage.
 
 ## 0.6.2 — PvP power timing and duel fixes
 

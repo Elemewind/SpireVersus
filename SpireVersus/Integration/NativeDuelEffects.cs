@@ -573,8 +573,14 @@ namespace SpireVersus.Integration
         }
 
         private static bool Attack(AttackCommand __instance, decimal ____damagePerHit, int ____hitCount,
-            Creature ____singleTarget, ref Task<AttackCommand> __result)
+#if STS2_114
+            Creature ____singleTarget,
+#endif
+            ref Task<AttackCommand> __result)
         {
+#if STS2_115
+            var ____singleTarget = __instance.SingleTarget;
+#endif
             var d = current;
             if (d == null) return true;
             bool pet=d.candidateTypes!=null && __instance.Attacker?.PetOwner==d.players[d.seat];

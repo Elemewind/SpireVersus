@@ -1,5 +1,31 @@
 # Spire Versus progress
 
+## 1.0.0 · first release
+
+- Uses six original Slay the Spire 2 textures, with Sword Boomerang for Blitz PvP. The game supplies the images at runtime. The repository's current source and 1.0 ZIP include no portrait PNGs.
+- Packages STS2 v0.115.0 (5b7e59a8) with protocol 11. The eight regression suites passed, including 68 required hooks, transport simulations and the revised artwork mapping. All six textures were verified in the installed game pack. NativeEffects compiled only. Live menus and multiplayer still need device testing.
+
+
+## 0.7.0 Foundation experimental · protocol 11 · local only
+
+Target STS2 v0.115.0 (5b7e59a8). Marsh maintains the build. The protocol 10 preview and 0.6.2 fallback remain separate.
+
+- RaceControllerSaves captures native room boundaries and NativeSeries records preparation, duel setup and round transitions. SaveChannel exchanges hashes and durable receipts through the current session. MatchRecovery verifies the paired slot before the detached ArenaRun restore. The host picks the saved match. Both original profiles are required.
+- RaceLink negotiates Classic, Act Sprint, Survival and Timed Progression. Nonclassic outcomes freeze score updates until the host receives the guest’s final revision. RunManager.RunTime supplies the host clock. Rematches discard the recovery slot.
+- Tests/RunRegressionSuites.ps1 returned 0 against the installed Windows build. DuelRules, CompetitionRules, CheckpointSaves, PairedRecovery, RaceLink, CustomRules, QuickDuel and Startup passed. Startup checked 68 required hooks. NativeEffects compiled only under the existing isolation safeguard.
+- PairedRecovery exercised all five modes twice per simulated transport, changed LAN guest IDs, rejected wrong accounts, invalid proofs and missing pages, and checked both menu callbacks and cleanup. The fixture uses in-memory storage, native serialization and synthetic runs. It does not load a Godot scene or write real profile files.
+- Pending live validation includes actual ModStorage persistence, pause controls, native room and duel reloads, disconnect timing, real Steam/LAN devices, Android builds and vanilla save isolation. See the packaged checklist. The v0.114.0 conditional build was not rerun.
+
+## 0.7.0 Foundation preview · historical protocol 10 build
+
+Target v0.115.0 public-beta, commit 5b7e59a8. Marsh maintains this build. The v0.114.0 / 0.6.2 fallback ZIP is unchanged. Build.ps1 selects the appropriate game symbol and manifest minimum. The final v0.114.0 conditional path could not be rebuilt after the game update.
+
+- Reproduced a Harmony failure on the removed AttackCommand._singleTarget field. The v0.115.0 prefix now reads SingleTarget. Retained the older hook for v0.114.0.
+- Protocol 10 carries checkpoint PvP starter and round limits plus Progressive deck and reward rules. Two surviving players at the cap draw the match before the next regular turn. Shared seeds use the native lobby and match details. Settings use v0.115.0 ModStorage. Existing external preset files stay untouched.
+- Tests/RunRegressionSuites.ps1 exited 0 on .NET 9. DuelRules, CompetitionRules, CheckpointSaves, RaceLink, CustomRules, QuickDuel and Startup passed. Startup installed 65 hooks, validated duplicate initialization and rollback, all mode routes, simulated LAN metadata and Direct IP handling, power timing, turn ownership, bonus turns and one capped draw. NativeEffects compiled only. Runtime requires the isolated worker described in PROJECT.md.
+- The checkpoint test reopened two independent native save records through simulated storage and verified floor, HP, gold and RNG. Separate fixtures cover damaged writes, receipt mismatch, interrupted promotion, terminal results and deterministic restart. No live save messages, automatic captures, save picker, Save & Quit or paired restoration are enabled. Direct IP identities change across restarts. Native resume needs verified isolation from vanilla slots. See [migration notes](docs/0.115.0-migration.md).
+- Race goal policies have standalone tests only. Live Race retains classic behavior pending synchronized cutoff and end-of-run handling. Actual mod loading, ModStorage, game UI, Steam, LAN, Android and reworked card behavior remain manual checks. No release or push.
+
 ## 0.6.2 experimental · PvP stability and shared preparation
 
 - In the pinned game, Intangible decrements at the native enemy turn-end boundary. Temporary Thorns expires at the opposing side’s boundary. The two PvP players share the native player side, so the engine’s empty enemy phase expired these protections before the opponent could attack. `NativeDuelPowerTiming.cs` maps five native callbacks to the actual acting seat. Intangible and temporary Thorns wait through the rival’s turn. Weak and Frail count the affected player’s turns. Hostile Vulnerable counts the affected player’s turns, retaining any remaining attack window on the application turn. Vulnerable from self or an unknown source waits through the rival’s turn.

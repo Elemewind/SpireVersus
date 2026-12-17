@@ -20,8 +20,23 @@ namespace SpireVersus.Integration
         private readonly Control surface;
         private readonly RunState solo;
         private readonly ArenaRun arena;
-        private readonly CheckpointSeries series;
+        private CheckpointSeries series;
+        private readonly ArenaRules arenaRules;
+        private ulong matchSeed;
         private readonly int multiplier, seat;
+#if STS2_115
+        internal SeriesCheckpoint Snapshot() => series.Capture(matchSeed);
+        private byte[] restoredRoster;
+        internal Save.SaveBoundary? ResumeAt { get; private set; }
+        internal void Restore(MatchRecovery recovery)
+        {
+            if (recovery?.Series == null) return;
+            series = CheckpointSeries.Restore(recovery.Series);
+            matchSeed = recovery.Series.MatchSeed;
+            restoredRoster = recovery.Roster;
+            ResumeAt = recovery.Entry.Progress.Boundary;
+        }
+#endif
         private readonly ProgressiveDuel preparation;
         private readonly CancellationTokenSource stop = new();
         private readonly Dictionary<(int, ArenaStep), TaskCompletionSource<CheckpointReady>> inbox = new();
@@ -54,7 +69,8 @@ namespace SpireVersus.Integration
             this.surface = surface;
             this.solo = solo;
             arena = new ArenaRun(solo);
-            session = agreement.Session;
+            matchSeed = session = agreement.Session;
+            arenaRules = agreement.Rules.Arena;
             multiplier = agreement.HpMultiplier;
             seat = net.Type == NetGameType.Host ? 0 : 1;
             int mask = agreement.Checkpoints ? CheckpointSeries.Reachable(agreement.Rules.CheckpointMask, solo.Acts.Count) : 0;
@@ -62,7 +78,7 @@ namespace SpireVersus.Integration
             series = new CheckpointSeries(agreement.Rules.StartingLives, (int)(session & 1), mask);
             if (agreement.Progressive)
                 preparation = new ProgressiveDuel(solo.Players.Single(), surface, text => Status = text,
-                    (DuelPreparation)agreement.Preparation);
+                    (DuelPreparation)agreement.Preparation, agreement.Rules.Progressive);
             net.RegisterMessageHandler<CheckpointReady>(Receive);
             if (unreachable) Stop("Match interrupted · No selected checkpoint exists in this run");
         }
@@ -119,6 +135,10 @@ namespace SpireVersus.Integration
                 {
                     NMapScreen.Instance.SetTravelEnabled(false);
                     NMapScreen.Instance.Close(false);
+#if STS2_115
+                    if (ResumeAt == Save.SaveBoundary.BetweenRounds) await preparation.Reward();
+                    else if (ResumeAt != Save.SaveBoundary.DuelStart)
+#endif
                     await preparation.Prepare();
                 }
                 do
@@ -128,20 +148,35 @@ namespace SpireVersus.Integration
                     bool final = series.LastSelected(act);
                     if (!series.Ready(act, final, true)) throw new InvalidOperationException("Unexpected checkpoint.");
                     Status = "Waiting for opponent";
+#if STS2_115
+                    var local = restoredRoster == null ? CheckpointPlayer.Capture(solo.Players.Single())
+                        : CheckpointPlayer.Import(restoredRoster);
+                    restoredRoster = null;
+#else
                     var local = CheckpointPlayer.Capture(solo.Players.Single());
+#endif
                     byte[] mine = local.Export();
                     byte[] theirs = await Exchange(ArenaStep.Build, mine);
                     var remote = CheckpointPlayer.Import(theirs);
                     if (!series.Ready(act, final, false)) throw new InvalidOperationException("Duplicate checkpoint.");
                     byte[] digest = SHA256.HashData(seat == 0 ? mine : theirs)
                         .Concat(SHA256.HashData(seat == 0 ? theirs : mine)).ToArray();
+#if STS2_115
+                    var native = RaceController.CaptureSolo();
+#endif
                     do
                     {
                         await NextFrame();
+#if STS2_115
+                        if (ResumeAt != Save.SaveBoundary.DuelStart)
+                            await RaceController.SaveRound(native, mine, new Save.SavedDuel(series.RoundSeed(matchSeed),
+                                arenaRules.Starter(matchSeed, series.Round), digest), stop.Token);
+                        ResumeAt = null;
+#endif
                         Status = $"Loading duel {series.Round + 1}";
                         var result = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
-                        var state = await arena.Bind(net, peer, local, remote, FormattableString.Invariant($"SV{session:X16}R{series.Round}"),
-                            multiplier, series.Starter, winner => result.TrySetResult(winner), stop.Token);
+                        var state = await arena.Bind(net, peer, local, remote, series.RoundSeed(matchSeed),
+                            multiplier, arenaRules.Starter(matchSeed, series.Round), winner => result.TrySetResult(winner), stop.Token);
                         await Exchange(ArenaStep.Armed, digest);
                         await arena.Enter(state, stop.Token);
                         stop.Token.ThrowIfCancellationRequested();
@@ -165,6 +200,9 @@ namespace SpireVersus.Integration
                     } while (final);
                     await NextFrame();
                     Status = null;
+#if STS2_115
+                    await RaceController.SaveRound(native, null, null, stop.Token);
+#endif
                     await arena.Resume(preparation != null, stop.Token);
                     stop.Token.ThrowIfCancellationRequested();
                     if (preparation == null) return;
