@@ -3,7 +3,7 @@
 Use v0.115.0 (5b7e59a8) on both machines. Repeat over Steam and Windows LAN. Only try Android if the launcher explicitly supports this build.
 
 1. Launch with the mod enabled. Check all six portraits on the mode tiles and setup screens. Blitz PvP uses Sword Boomerang. Verify the mod loads, then check an unrelated solo and co-op run for unchanged menus, saves, targeting and turns.
-2. In both Race and checkpoint PvP variants compare the actual seed on both peers, including blank input and a custom seed. Copy the displayed value. Try both rematch settings and keep shared Ascension unchanged.
+2. In both Race and checkpoint PvP, check that Shared seed stays on one line above a compact input at 1366x768 and at narrow widths. Then compare the actual seed on both peers, including blank input and a custom seed. Copy the displayed value. Try both rematch settings and keep shared Ascension unchanged.
 3. Save and rename presets, restart the game, reload them and verify mode isolation. Try both starter rules and limits off, 1 and 50. At 1, test a bonus turn, lethal damage and two survivors. Expect one result and no continued play after a draw.
 4. Try deck sizes 4, 8 and 16 across all preparation methods and each reward policy. Check upgrade-only with no eligible card. Verify controller focus, mouse and touch at narrow widths.
 5. Check Fool, Necrobinder, Melodies, Aim, summons, Doom, lethal Poison, reflected lethal damage, shop and event choices, end-turn choices, previews and VFX on both screens. Keep audio low for the Poison regression.

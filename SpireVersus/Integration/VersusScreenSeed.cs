@@ -15,23 +15,19 @@ namespace SpireVersus.Integration
         {
             seedSection = VersusUi.Column(4);
             parent.AddChild(seedSection);
-            var row = new HBoxContainer();
-            row.AddThemeConstantOverride("separation", 12);
-            seedSection.AddChild(row);
             var name = VersusUi.Text("Shared seed", 24, true);
-            name.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
-            name.VerticalAlignment = VerticalAlignment.Center;
-            row.AddChild(name);
+            name.AutowrapMode = TextServer.AutowrapMode.Off;
+            seedSection.AddChild(name);
             seedInput = new NMegaLineEdit
             {
                 PlaceholderText = "Random",
                 TooltipText = "Enter a seed for both players. Leave it blank for a random seed.",
-                CustomMinimumSize = new Vector2(0, 42),
+                CustomMinimumSize = new Vector2(0, 44),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill
             };
             seedInput.AddThemeFontOverride("font", GD.Load<Font>("res://themes/kreon_regular_shared.tres"));
             seedInput.AddThemeFontSizeOverride("font_size", 24);
-            row.AddChild(seedInput);
+            seedSection.AddChild(seedInput);
             seedInput.TextChanged += _ => EditSeed();
             seedInput.TextSubmitted += _ => CommitSeed();
             seedInput.FocusExited += CommitSeed;
