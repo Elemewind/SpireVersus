@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 
@@ -10,26 +7,27 @@ namespace SpireVersus.Integration
 
     internal static class VersusArtwork
     {
-        private static readonly Dictionary<VersusArt, Texture2D> textures = new();
-        internal static string ResourcePath(VersusArt slot) => $"SpireVersus.Artwork.{slot}.png";
+        internal static string ResourcePath(VersusArt slot) => slot switch
+        {
+            VersusArt.Multiplayer => "res://images/ui/main_menu/submenu_custom.png",
+            VersusArt.StandardRace => "res://images/ui/main_menu/submenu_standard.png",
+            VersusArt.BlitzRace => "res://images/ui/main_menu/submenu_blitz.png",
+            VersusArt.StandardPvp => "res://images/packed/card_portraits/ironclad/fight_me.png",
+            VersusArt.BlitzPvp => "res://images/packed/card_portraits/ironclad/sword_boomerang.png",
+            VersusArt.ProgressiveDuel => "res://images/ui/main_menu/submenu_compendium_card_library.png",
+            _ => throw new System.ArgumentOutOfRangeException(nameof(slot))
+        };
 
         internal static void Apply(NSubmenuPortrait portrait, VersusArt slot)
         {
-            if (!textures.TryGetValue(slot, out var texture))
+            string path = ResourcePath(slot);
+            if (!ResourceLoader.Exists(path))
             {
-                string name = ResourcePath(slot);
-                using var source = typeof(VersusArtwork).Assembly.GetManifestResourceStream(name)
-                    ?? throw new FileNotFoundException("Missing Versus portrait", name);
-                using var data = new MemoryStream();
-                source.CopyTo(data);
-                using var image = new Image();
-                if (image.LoadPngFromBuffer(data.ToArray()) != Error.Ok)
-                    throw new InvalidDataException(name);
-                // Double native portrait resolution for larger configuration previews.
-                image.Resize(756, 576, Image.Interpolation.Lanczos);
-                textures[slot] = texture = ImageTexture.CreateFromImage(image);
+                GD.PushWarning($"[Spire Versus] Vanilla portrait missing: {path}");
+                path = ResourcePath(VersusArt.StandardRace);
             }
-            portrait.Texture = texture;
+
+            portrait.Texture = ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
         }
     }
 }

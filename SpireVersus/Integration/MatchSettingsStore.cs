@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using SpireVersus.Combat;
 using SpireVersus.Network;
 
 namespace SpireVersus.Integration
@@ -10,31 +11,50 @@ namespace SpireVersus.Integration
     // Store stable mode keys and rule values only. Lobby and game objects never enter the file.
     internal sealed record SavedSettings(string Mode, VersusTransport Transport = VersusTransport.Steam,
         byte HpMultiplier = 1, DuelPreparation Preparation = DuelPreparation.None,
-        byte StartingLives = 3, byte CheckpointMask = 7, bool NoPotions = false, byte ExtraEnergy = 0, byte TurnSeconds = 0)
+        byte StartingLives = 3, byte CheckpointMask = 7, bool NoPotions = false, byte ExtraEnergy = 0, byte TurnSeconds = 0,
+        string CustomSeed = null, bool ReuseSeedOnRematch = false)
     {
+        public RaceRules Race { get; init; }
+        public ArenaRules Arena { get; init; }
+        public byte ProgressiveDeckSize { get; init; } = ProgressiveRules.Default.StartingDeckSize;
+        public ProgressiveReward ProgressiveReward { get; init; } = ProgressiveRules.Default.Reward;
+
         internal static SavedSettings Capture(VersusLobbyOptions options)
         {
             var host = options.ForHost();
             var rules = host.Rules;
             return new(host.Mode.Art.ToString(), host.Transport, host.HpMultiplier, host.Preparation,
-                rules.StartingLives, rules.CheckpointMask, rules.NoPotions, rules.ExtraEnergy, rules.TurnSeconds);
+                rules.StartingLives, rules.CheckpointMask, rules.NoPotions, rules.ExtraEnergy, rules.TurnSeconds,
+                host.CustomSeed, host.ReuseSeedOnRematch)
+            {
+                Race = rules.Race, Arena = rules.Arena,
+                ProgressiveDeckSize = rules.Progressive.StartingDeckSize,
+                ProgressiveReward = rules.Progressive.Reward
+            };
         }
 
         internal void Apply(VersusLobbyOptions options)
         {
             var mode = VersusMode.All.FirstOrDefault(m => m.Art.ToString() == Mode);
+            var rules = new MatchRules(StartingLives, CheckpointMask, NoPotions, ExtraEnergy, TurnSeconds)
+            {
+                Race = this.Race, Arena = this.Arena,
+                Progressive = new ProgressiveRules(ProgressiveDeckSize, ProgressiveReward)
+            };
             if (mode == null || !Enum.IsDefined(Transport) || !Enum.IsDefined(Preparation) ||
-                HpMultiplier is < 1 or > 4 || StartingLives is < 1 or > 10 || CheckpointMask is < 1 or > 7 ||
-                ExtraEnergy > 3 || TurnSeconds is not (0 or 30 or 60 or 90 or 120) ||
-                (!mode.Checkpoints && CheckpointMask != 7) || (!mode.Progressive && Preparation != DuelPreparation.None) ||
-                (!mode.HasDuel && (HpMultiplier != 1 || StartingLives != 3 || NoPotions || ExtraEnergy != 0 || TurnSeconds != 0)))
+                !VersusSeed.TryNormalize(CustomSeed, out string seed) ||
+                (mode.Progressive && (seed != null || ReuseSeedOnRematch)) ||
+                HpMultiplier is < 1 or > 4 || !rules.IsValid(mode.Checkpoints, mode.Progressive, starter: false) ||
+                (!mode.Progressive && Preparation != DuelPreparation.None) || (!mode.HasDuel && HpMultiplier != 1))
                 throw new InvalidDataException("This configuration contains unsupported rules.");
             options.Mode = mode;
             options.Transport = Transport;
             options.HpMultiplier = HpMultiplier;
             // Schema 1 stored the former per-player method chooser as zero.
             options.Preparation = mode.ResolvePreparation(Preparation);
-            options.Rules = new MatchRules(StartingLives, CheckpointMask, NoPotions, ExtraEnergy, TurnSeconds);
+            options.Rules = rules;
+            options.CustomSeed = seed;
+            options.ReuseSeedOnRematch = ReuseSeedOnRematch;
         }
     }
 
@@ -47,16 +67,51 @@ namespace SpireVersus.Integration
             public Dictionary<string, SavedSettings> Presets { get; set; } = new();
         }
 
+#if STS2_115
+        private const string Key = "match-settings.json";
+        private readonly Func<string> read;
+        private readonly Action<string, bool> write;
+
+        internal MatchSettingsStore(Func<string> read, Action<string, bool> write)
+        {
+            this.read = read;
+            this.write = write;
+        }
+
+        internal static MatchSettingsStore ForMod()
+        {
+            var storage = new Lazy<MegaCrit.Sts2.Core.Modding.ModStorage>(() =>
+                MegaCrit.Sts2.Core.Modding.ModStorage.For("SpireVersus")
+                    ?? throw new IOException("Mod storage is unavailable."));
+            return new MatchSettingsStore(
+                () => !storage.Value.Exists(Key) ? null : storage.Value.ReadText(Key)
+                    ?? throw new IOException("Cannot read Versus presets."),
+                (json, damaged) =>
+                {
+                    var store = storage.Value;
+                    if (damaged && !store.Copy(Key, "damaged-" + Guid.NewGuid().ToString("N") + ".json"))
+                        throw new IOException("Cannot back up damaged Versus presets.");
+                    if (!store.WriteText(Key, json) || store.ReadText(Key) != json)
+                        throw new IOException("Could not verify saved Versus presets.");
+                });
+        }
+#else
         private readonly string path;
         internal MatchSettingsStore(string path) => this.path = path;
+#endif
         private static readonly JsonSerializerOptions format = new() { WriteIndented = true };
 
         private Document Read()
         {
+#if STS2_115
+            string json = read();
+            if (json == null) return new Document { Schema = 1 };
+#else
             string json;
             try { json = File.ReadAllText(path); }
             catch (FileNotFoundException) { return new Document { Schema = 1 }; }
             catch (DirectoryNotFoundException) { return new Document { Schema = 1 }; }
+#endif
             var data = JsonSerializer.Deserialize<Document>(json) ?? throw new JsonException("Empty settings document.");
             if (data.Schema != 1) throw new InvalidDataException("Unsupported settings file version.");
             if (data.LastUsed == null || data.Presets == null) throw new JsonException("Invalid settings lists.");
@@ -65,17 +120,23 @@ namespace SpireVersus.Integration
 
         private void Change(Action<Document> update)
         {
+#if STS2_114
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             using var writer = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+#endif
             Document data;
             bool damaged = false;
             try { data = Read(); }
             catch (JsonException) { data = new Document { Schema = 1 }; damaged = true; }
             update(data);
+#if STS2_115
+            write(JsonSerializer.Serialize(data, format), damaged);
+#else
             var temporary = path + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(data, format));
             if (damaged) File.Replace(temporary, path, path + ".damaged-" + Guid.NewGuid().ToString("N"));
             else File.Move(temporary, path, true);
+#endif
         }
 
         private static string Name(string raw)

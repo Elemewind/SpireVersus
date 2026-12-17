@@ -71,6 +71,41 @@ namespace SpireVersus.Integration
             Lobby.Invoke(manager, new object[] { net, state, seats });
         }
 
+#if STS2_115
+        private static readonly MethodInfo Saved = StartupHooks.RequireDeclared(typeof(RunManager),
+            "InitializeSavedRun", typeof(MegaCrit.Sts2.Core.Saves.SerializableRun));
+        private static readonly MethodInfo EnterRoom = StartupHooks.RequireDeclared(typeof(RunManager),
+            "EnterRoomInternal", typeof(MegaCrit.Sts2.Core.Rooms.AbstractRoom), typeof(bool));
+
+        internal static async Task<RunState> Restore(MegaCrit.Sts2.Core.Saves.SerializableRun save, bool hold)
+        {
+            var manager = RunManager.Instance;
+            if (manager.DebugOnlyGetState() != null) throw new InvalidOperationException("Another run is active.");
+            var state = RunState.FromSerializable(save);
+            var net = new NetSingleplayerGameService();
+            SetState.Invoke(manager, new object[] { state });
+            Shared.Invoke(manager, new object[] { net, new PeerInputSynchronizer(net), false, save.DailyTime,
+                save.StartTime, save.RunTime, save.WinTime, save.NumReloads });
+            Lobby.Invoke(manager, new object[] { net, state, new[] { new RunLobbyPlayer { id = net.NetId, isModded = true } } });
+            Saved.Invoke(manager, new object[] { save });
+            if (manager.ShouldSave) throw new InvalidOperationException("Versus requires a detached run.");
+            if (!hold) await NGame.Instance.LoadRun(state, save.PreFinishedRoom);
+            else
+            {
+                // A completed boss must not run again before the restored duel.
+                await PreloadManager.LoadRunAssets(state.Players.Select(p => p.Character));
+                await PreloadManager.LoadActAssets(state.Act);
+                manager.Launch();
+                NGame.Instance.RootSceneContainer.SetCurrentScene(NRun.Create(state));
+                await manager.GenerateMap();
+                await (Task)EnterRoom.Invoke(manager, new object[] { new MegaCrit.Sts2.Core.Rooms.MapRoom(), false });
+                NMapScreen.Instance.SetTravelEnabled(false);
+                NMapScreen.Instance.Close(false);
+            }
+            return state;
+        }
+#endif
+
         internal async Task<RunState> Bind(INetGameService net, ulong opponent, CheckpointPlayer local, CheckpointPlayer remote,
             string seed, int multiplier, int starter, Action<ulong> finish, CancellationToken token)
         {

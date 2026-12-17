@@ -3,15 +3,16 @@ using System.IO;
 using System.Text.Json;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using SpireVersus.Combat;
 
 namespace SpireVersus.Integration
 {
     internal sealed partial class VersusScreen
     {
         private MatchSettingsStore store;
-        private Control checkpointGroup, presetPanel, modifierPanel;
+        private Control checkpointGroup, progressiveGroup, presetPanel, modifierPanel;
         private Label checkpointHint, storageStatus;
-        private VersusStepper lives, energy, timer;
+        private VersusStepper lives, energy, timer, startingDeckSize, betweenRounds, firstPlayer, roundLimit;
         private CheckBox potions;
         private Button modifiers, presets;
         private readonly CheckBox[] acts = new CheckBox[3];
@@ -44,6 +45,43 @@ namespace SpireVersus.Integration
             }
             checkpointHint = VersusUi.Text("", 20);
             checkpointGroup.AddChild(checkpointHint);
+            firstPlayer = VersusSettingControls.Stepper(checkpointGroup, "First player", 0, 1,
+                value => value == 0 ? "Alternating" : "Randomized", value =>
+                {
+                    options.Rules = options.Rules with {
+                        Arena = options.Rules.Arena with { StartingPlayer = (DuelStartingPlayer)value }
+                    };
+                    SettingsChanged();
+                });
+            roundLimit = VersusSettingControls.Stepper(checkpointGroup, "Duel round limit", 0, 50,
+                value => value == 0 ? "Off" : value.ToString(), value =>
+                {
+                    options.Rules = options.Rules with {
+                        Arena = options.Rules.Arena with { RoundLimit = (byte)value }
+                    };
+                    SettingsChanged();
+                });
+            progressiveGroup = VersusUi.Column(4);
+            parent.AddChild(progressiveGroup);
+            startingDeckSize = VersusSettingControls.Stepper(progressiveGroup, "Starting deck size",
+                ProgressiveRules.MinimumDeckSize, ProgressiveRules.MaximumDeckSize, value => value.ToString(), value =>
+                {
+                    options.Rules = options.Rules with
+                    {
+                        Progressive = options.Rules.Progressive with { StartingDeckSize = (byte)value }
+                    };
+                    SettingsChanged();
+                });
+            betweenRounds = VersusSettingControls.Stepper(progressiveGroup, "Between rounds",
+                (int)ProgressiveReward.AddOrUpgrade, (int)ProgressiveReward.UpgradeOnly,
+                value => RewardLabel((ProgressiveReward)value), value =>
+                {
+                    options.Rules = options.Rules with
+                    {
+                        Progressive = options.Rules.Progressive with { Reward = (ProgressiveReward)value }
+                    };
+                    SettingsChanged();
+                });
             modifiers = VersusSettingControls.Secondary(Row(parent), "Modifiers", () =>
             {
                 modifierPanel.Visible = !modifierPanel.Visible;
@@ -76,6 +114,11 @@ namespace SpireVersus.Integration
         {
             var rules = options.Rules;
             lives.ShowValue(rules.StartingLives);
+            progressiveGroup.Visible = options.Mode.Progressive;
+            startingDeckSize.ShowValue(rules.Progressive.StartingDeckSize);
+            betweenRounds.ShowValue((int)rules.Progressive.Reward);
+            firstPlayer.ShowValue((int)rules.Arena.StartingPlayer);
+            roundLimit.ShowValue(rules.Arena.RoundLimit);
             checkpointGroup.Visible = options.Mode.Checkpoints;
             int last = 0;
             for (int i = 0; i < acts.Length; i++)
@@ -95,9 +138,20 @@ namespace SpireVersus.Integration
             energy.ShowValue(rules.ExtraEnergy);
         }
 
+        internal static string RewardLabel(ProgressiveReward reward) => reward switch
+        {
+            ProgressiveReward.AddOnly => "Add card",
+            ProgressiveReward.UpgradeOnly => "Upgrade card",
+            _ => "Add or upgrade"
+        };
+
         private void BuildPresetControls(Control footer, Control body)
         {
+#if STS2_115
+            store = MatchSettingsStore.ForMod();
+#else
             store = new MatchSettingsStore(ProjectSettings.GlobalizePath("user://SpireVersus/match-settings.json"));
+#endif
             presets = VersusSettingControls.Secondary(footer, "Presets", () =>
             {
                 presetPanel.Visible = !presetPanel.Visible;
@@ -116,6 +170,7 @@ namespace SpireVersus.Integration
             VersusSettingControls.Secondary(footer, "Reset to defaults", () =>
             {
                 new SavedSettings(options.Mode.Art.ToString()).Apply(options);
+                RefreshSeed();
                 SettingsChanged();
             });
             presetPanel = VersusUi.Column(6);
@@ -142,6 +197,7 @@ namespace SpireVersus.Integration
             var actions = Row(presetPanel);
             VersusSettingControls.Secondary(actions, "Save / overwrite", () => TryStorage(() =>
             {
+                if (!validSeed) throw new InvalidDataException("Correct the shared seed before saving this preset.");
                 string name = presetName.Text.Trim();
                 store.Save(name, options);
                 ListPresets(name);

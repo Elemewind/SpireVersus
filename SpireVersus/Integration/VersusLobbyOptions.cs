@@ -1,4 +1,5 @@
 using MegaCrit.Sts2.Core.Runs;
+using SpireVersus.Combat;
 using SpireVersus.Network;
 
 namespace SpireVersus.Integration
@@ -39,7 +40,7 @@ namespace SpireVersus.Integration
                 "Progress through native Blitz and duel with your full build at the selected acts. Each decisive duel costs the loser one life. PvE defeat ends the match.",
                 VersusArt.BlitzPvp, GameMode.Blitz, Checkpoints: true),
             new("Progressive Duel", "Fight successive duels and strengthen your deck between rounds.",
-                "Skip the map. Prepare an eight-card deck and a starting relic, then duel until one player runs out of lives. Add or upgrade a card after each round that both players survive.",
+                "Skip the map. Prepare a deck and starting relic, then duel until one player runs out of lives. Choose how decks improve between rounds.",
                 VersusArt.ProgressiveDuel, GameMode.Standard, Progressive: true)
         };
 
@@ -50,7 +51,10 @@ namespace SpireVersus.Integration
     internal sealed record VersusHostOptions(VersusMode Mode, VersusTransport Transport, byte HpMultiplier,
         DuelPreparation Preparation, bool NativeDuel = false)
     {
+        public System.Guid? RestoreSlot { get; init; }
         public MatchRules Rules { get; init; } = MatchRules.Default;
+        public string CustomSeed { get; init; }
+        public bool ReuseSeedOnRematch { get; init; }
     }
 
     internal sealed class VersusLobbyOptions
@@ -60,9 +64,23 @@ namespace SpireVersus.Integration
         public MatchRules Rules { get; set; } = MatchRules.Default;
         public DuelPreparation Preparation { get; set; }
         public VersusMode Mode { get; set; } = VersusMode.All[0];
+        public string CustomSeed { get; set; }
+        public bool ReuseSeedOnRematch { get; set; }
 
-        public VersusHostOptions ForHost() => new(Mode, Transport, Mode.HasDuel ? HpMultiplier : (byte)1,
-            Mode.ResolvePreparation(Preparation))
-            { Rules = Mode.HasDuel ? Rules with { CheckpointMask = Mode.Checkpoints ? Rules.CheckpointMask : (byte)7 } : MatchRules.Default };
+        public VersusHostOptions ForHost()
+        {
+            if (!VersusSeed.TryNormalize(CustomSeed, out string seed))
+                throw new System.ArgumentException("Invalid shared seed.");
+            return new(Mode, Transport, Mode.HasDuel ? HpMultiplier : (byte)1, Mode.ResolvePreparation(Preparation))
+            {
+                Rules = Mode.HasDuel ? Rules with
+                {
+                    CheckpointMask = Mode.Checkpoints ? Rules.CheckpointMask : (byte)7,
+                    Progressive = Mode.Progressive ? Rules.Progressive : ProgressiveRules.Default
+                } : MatchRules.Default with { Race = Rules.Race },
+                CustomSeed = Mode.Progressive ? null : seed,
+                ReuseSeedOnRematch = !Mode.Progressive && ReuseSeedOnRematch
+            };
+        }
     }
 }

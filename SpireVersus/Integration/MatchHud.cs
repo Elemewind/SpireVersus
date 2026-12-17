@@ -11,7 +11,7 @@ namespace SpireVersus.Integration
 {
     internal sealed record MatchDetails(VersusMode Mode, bool Lan, string HostAddress, int PlayerCount,
         int Multiplier, CharacterModel LocalCharacter, CharacterModel Opponent, bool Starter, MatchRules Rules,
-        DuelPreparation Preparation)
+        DuelPreparation Preparation, string Seed)
     {
         internal static string Copyable(string address) =>
             !string.IsNullOrWhiteSpace(address) && IPEndPoint.TryParse(address, out var endpoint) && endpoint.Port == VersusLanHost.Port
@@ -22,16 +22,26 @@ namespace SpireVersus.Integration
             var lines = new List<string> { Starter ? "Progressive Duel · Starter fight" : Mode.Title,
                 $"{(Lan ? "LAN" : "Steam")} · {connection}", $"{PlayerCount} players at embark" };
             if (Lan && HostAddress != null) lines.Add(HostAddress);
+            if (!Mode.HasDuel) lines.Add($"Objective · {Rules.Race.Caption}");
+            if (Seed != null) lines.Add($"Seed · {Seed}");
             if (Mode.HasDuel)
             {
                 lines.Add(Starter ? "One fight · 1× HP" : $"{Rules.StartingLives} starting lives · {Multiplier}× duel HP");
+                if (Mode.Checkpoints)
+                {
+                    lines.Add($"First player · {Rules.Arena.StartingPlayer}");
+                    if (Rules.Arena.RoundLimit > 0) lines.Add($"Draw after {Rules.Arena.RoundLimit} rounds");
+                }
                 if (Mode.Checkpoints && Rules.CheckpointMask != 0)
                     lines.Add("Duel after act " + string.Join(", ", Enumerable.Range(1, 3).Where(i => (Rules.CheckpointMask & (1 << (i-1))) != 0)));
                 if (Rules.NoPotions) lines.Add("No potions during PvP");
                 if (Rules.ExtraEnergy > 0) lines.Add($"+{Rules.ExtraEnergy} energy each PvP turn");
                 if (Rules.TurnSeconds > 0) lines.Add($"{Rules.TurnSeconds}s PvP turns");
                 if (!Starter && Mode.Progressive)
-                    lines.Add($"Deck preparation · {Preparation}");
+                {
+                    lines.Add($"Deck preparation · {Preparation}, {Rules.Progressive.StartingDeckSize} cards");
+                    lines.Add($"Between rounds · {VersusScreen.RewardLabel(Rules.Progressive.Reward)}");
+                }
             }
             return string.Join("\n", lines);
         }
@@ -134,6 +144,13 @@ namespace SpireVersus.Integration
             panel.AddChild(extra);
             detailsText = AddText(extra, "", 18, false);
             detailsText.HorizontalAlignment = HorizontalAlignment.Left;
+            if (match.Seed is string seed)
+            {
+                var copy = new Button { Text = "Copy seed", Flat = true, CustomMinimumSize = new Vector2(0, 42) };
+                Style(copy, 18, true);
+                extra.AddChild(copy);
+                copy.Pressed += () => { DisplayServer.ClipboardSet(seed); copy.Text = "Seed copied"; };
+            }
             if (match.Lan && MatchDetails.Copyable(match.HostAddress) is string address)
             {
                 var copy = new Button { Text = "Copy address", Flat = true, CustomMinimumSize = new Vector2(0, 42) };

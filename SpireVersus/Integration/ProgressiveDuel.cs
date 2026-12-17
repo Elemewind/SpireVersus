@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using SpireVersus.Combat;
 using Godot;
 using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -30,16 +31,19 @@ namespace SpireVersus.Integration
         private Control choicePanel;
         private IOverlayScreen activeOverlay;
         private readonly DuelPreparation mode;
+        private readonly ProgressiveRules rules;
         private bool closed;
 
-        internal ProgressiveDuel(Player player, Control surface, Action<string> status, DuelPreparation mode)
+        internal ProgressiveDuel(Player player, Control surface, Action<string> status, DuelPreparation mode, ProgressiveRules rules)
         {
             if (mode is not (DuelPreparation.Drafted or DuelPreparation.Constructed or DuelPreparation.Randomized))
                 throw new ArgumentOutOfRangeException(nameof(mode), "Progressive Duel needs a negotiated preparation method.");
+            if (!rules.IsValid) throw new ArgumentException("Invalid Progressive Duel rules.", nameof(rules));
             this.player = player;
             this.surface = surface;
             this.status = status;
             this.mode = mode;
+            this.rules = rules;
         }
 
         private async Task<int> Choose(string title, string hint, params string[] options)
@@ -178,11 +182,12 @@ namespace SpireVersus.Integration
                     if (basic != null) Add(basic);
                 }
             }
-            while (player.Deck.Cards.Count < 8)
+            while (player.Deck.Cards.Count < rules.StartingDeckSize)
             {
                 int index = player.Deck.Cards.Count;
-                status(mode == DuelPreparation.Randomized ? "Rolling your deck" : $"Pick card {index + 1} of 8");
-                bool needAttack = index == 7 && !player.Deck.Cards.Any(c => c.TargetType == TargetType.AnyEnemy);
+                status(mode == DuelPreparation.Randomized ? "Rolling your deck" : $"Pick card {index + 1} of {rules.StartingDeckSize}");
+                bool needAttack = index == rules.StartingDeckSize - 1 &&
+                    !player.Deck.Cards.Any(c => c.TargetType == TargetType.AnyEnemy);
                 if (mode == DuelPreparation.Constructed)
                 {
                     var choices = Pool.AllCards.DistinctBy(c => c.Id).Where(c => Eligible(c, needAttack))
@@ -217,7 +222,10 @@ namespace SpireVersus.Integration
         internal async Task Reward()
         {
             var upgrades = player.Deck.Cards.Where(c => c.IsUpgradable).ToArray();
-            if (upgrades.Length == 0 || await Choose("Round reward", "Choose one card to add or upgrade a card in your deck.", "Add card", "Upgrade") == 0)
+            var reward = rules.AvailableReward(upgrades.Length > 0);
+            if (reward == null) return;
+            if (reward == ProgressiveReward.AddOnly || reward == ProgressiveReward.AddOrUpgrade &&
+                await Choose("Round reward", "Choose one card to add or upgrade a card in your deck.", "Add card", "Upgrade") == 0)
             {
                 status("Choose a reward card");
                 Add(await Offer(3));

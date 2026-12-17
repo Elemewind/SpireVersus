@@ -91,7 +91,11 @@ internal static class LanHandshake
     {
         var desktop = new PeerVersionInfo
         {
+#if STS2_115
+            version = "v0.115.0",
+#else
             version = "v0.114.0",
+#endif
             branch = PlatformBranch.PublicBeta,
             idDatabaseHash = 100,
             gameplayAffectingMods = new List<string> { "Spire Versus" }
