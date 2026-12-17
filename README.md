@@ -6,7 +6,7 @@
 
 **Experimental multiplayer recovery** covers the five main modes. Both players need their original local checkpoints. The host opens **Load a Match from Save** from a mode settings screen. The guest uses the usual Join screen. An active duel restarts on Turn 1. Starter fight is excluded. Use this package on both devices, including if you already installed the earlier protocol 10 preview. [Recovery status](docs/0.115.0-migration.md)
 
-[Download 1.0.0](SpireVersus/artifacts/SpireVersus-1.0.0-v0.115.0.zip) · [0.6.2 fallback for v0.114.0](SpireVersus/artifacts/SpireVersus-0.6.2-native-duel-experimental.zip) · [Installation and connections](SpireVersus/INSTALL.md) · [Version history](CHANGELOG.md)
+[Download 1.0.0](SpireVersus/artifacts/SpireVersus-1.0.0-v0.115.0.zip) · [Nexus Mods](https://www.nexusmods.com/slaythespire2/mods/1706) · [0.6.2 fallback for v0.114.0](SpireVersus/artifacts/SpireVersus-0.6.2-native-duel-experimental.zip) · [Installation and connections](SpireVersus/INSTALL.md) · [Version history](CHANGELOG.md)
 
 ## Choose a mode
 
